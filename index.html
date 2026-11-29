@@ -1993,6 +1993,10 @@ try {
   const LOCAL_MODEL_ID = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
   const DEPTH_LIMITS = { low: 4, medium: 8, high: 12 };
   const cache = new Map();
+  const textCache = new Map();
+
+  // arXiv legacy API: keep requests at least three seconds apart.
+  let arxivLastRequestAt = 0;
 
   const input = $('promptInput');
   const sendButton = $('sendBtn');
@@ -2802,8 +2806,11 @@ function updateProviderLabels() {
     ['Open-Meteo', 'Weather forecasts and geocoding', 'https://open-meteo.com/'],
     ['Frankfurter', 'Foreign-exchange reference rates', 'https://www.frankfurter.dev/'],
     ['GDELT DOC 2.0', 'Global news article search across many languages · no API key', 'https://www.gdeltproject.org/'],
-    ['World Bank Indicators API', 'Country-level GDP, inflation, population and development indicators · no API key', 'https://datahelpdesk.worldbank.org/knowledgebase/topics/125589-developer-information'],
-    ['ClinicalTrials.gov', 'Registered clinical studies, study status, conditions, interventions and summaries', 'https://clinicaltrials.gov/data-api/api'],
+  ['World Bank Indicators API', 'Country-level GDP, inflation, population and development indicators · no API key', 'https://datahelpdesk.worldbank.org/knowledgebase/topics/125589-developer-information'],
+  ['arXiv API', 'Scientific and technical research papers in physics, mathematics, computer science and more · no API key', 'https://info.arxiv.org/help/api/'],
+  ['U.S. Treasury Fiscal Data API', 'Daily U.S. public debt and monthly federal receipts, outlays and budget data · no API key', 'https://fiscaldata.treasury.gov/api-documentation/'],
+  ['Internet Archive API', 'Searchable metadata for archived books, documents, historical texts and other material · no API key', 'https://archive.org/developers/'],
+  ['ClinicalTrials.gov', 'Registered clinical studies, study status, conditions, interventions and summaries', 'https://clinicaltrials.gov/data-api/api'],
     ['NASA EONET', 'Active natural events worldwide, including wildfires, storms and volcanoes', 'https://eonet.gsfc.nasa.gov/docs/v3'],
     ['Federal Register API (US)', 'US federal rules, proposed regulations, notices and executive documents · no API key', 'https://www.federalregister.gov/developers/documentation/api/v1']
   ];
@@ -2818,6 +2825,8 @@ function updateProviderLabels() {
       <p class="nx-modal-note">${RESEARCH_APIS.length} public data sources are wired into the research router. They require no API keys. NEXORA selects relevant sources based on your question; this is not a button to enable every API for every message.</p>
       <div class="nx-api-list">${RESEARCH_APIS.map(([name, description, url]) => `<div class="nx-api-row"><div><strong>${name}</strong><small>${description}</small></div><a href="${url}" target="_blank" rel="noopener noreferrer">Website ↗</a></div>`).join('')}</div>
       <p class="nx-modal-note">Public endpoints can change, rate-limit requests, or be blocked by browser CORS rules. Do not search for private information. Research is automatic for relevant questions; choose Low, Medium or High for the search depth.</p>
+
+     <p class="nx-modal-note">arXiv acknowledgement: Thank you to arXiv for use of its open access interoperability.</p>
       <div class="nx-modal-actions"><button type="button" data-close>Done</button></div>`;
     backdrop.classList.add('open');
   }
@@ -3562,6 +3571,125 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     );
   }
 
+  // Fetch text/XML responses using the same direct + CORS fallback
+  // strategy as the existing JSON research APIs.
+  async function fetchText(url, parentSignal, timeoutMs = 13000) {
+    const cached = textCache.get(url);
+
+    if (cached && Date.now() - cached.time < 8 * 60 * 1000) {
+      return cached.value;
+    }
+
+    const attempts = [
+      {
+        url,
+        name: 'Direct API',
+        timeout: Math.min(timeoutMs, 7000)
+      },
+      {
+        url: `https://proxy.cors.dev/${url}`,
+        name: 'Free CORS proxy',
+        timeout: 28000
+      }
+    ];
+
+    const failures = [];
+
+    for (const attempt of attempts) {
+      const linked = requestSignal(parentSignal, attempt.timeout);
+
+      try {
+        const response = await fetch(attempt.url, {
+          signal: linked.signal,
+          headers: {
+            Accept: 'application/atom+xml, application/xml, text/xml, text/plain'
+          },
+          credentials: 'omit'
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const value = await response.text();
+
+        if (!value.trim()) {
+          throw new Error('Empty text response.');
+        }
+
+        textCache.set(url, {
+          time: Date.now(),
+          value
+        });
+
+        return value;
+
+      } catch (error) {
+        if (parentSignal?.aborted) {
+          throw new DOMException('Request stopped', 'AbortError');
+        }
+
+        const reason = String(error?.message || error);
+
+        failures.push(
+          `${attempt.name}: ${reason.slice(0, 180)}`
+        );
+
+        if (/^HTTP\s+\d{3}\b/.test(reason)) {
+          break;
+        }
+
+      } finally {
+        linked.cleanup();
+      }
+    }
+
+    throw new Error(
+      `${new URL(url).hostname} text request failed. ` +
+      failures.join(' | ')
+    );
+  }
+
+  // Respect arXiv's three-second request interval.
+  async function waitForArxivRateLimit(signal) {
+    if (signal?.aborted) {
+      throw new DOMException('Request stopped', 'AbortError');
+    }
+
+    const delay = Math.max(
+      0,
+      3000 - (Date.now() - arxivLastRequestAt)
+    );
+
+    if (delay > 0) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, delay);
+
+        const onAbort = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+
+          reject(
+            new DOMException('Request stopped', 'AbortError')
+          );
+        };
+
+        signal?.addEventListener('abort', onAbort, {
+          once: true
+        });
+      });
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException('Request stopped', 'AbortError');
+    }
+
+    arxivLastRequestAt = Date.now();
+  }
+
   function cleanSearchQuery(text) {
     return String(text || '').trim().replace(/\s+/g, ' ').slice(0, 220);
   }
@@ -3575,7 +3703,7 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
   }
 
   function isAcademicQuery(text) {
-    return /\b(research paper|papers|academic|scientific|study|studies|journal|citation|peer.?reviewed|scholar|publication)\b/i.test(text);
+    return /\b(arxiv|preprint|research paper|papers|academic|scientific|study|studies|journal|citation|peer.?reviewed|scholar|publication)\b/i.test(text);
   }
 
   function isDictionaryQuery(text) {
@@ -3636,14 +3764,36 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     return /\b(federal register|(?:u\.?s\.?|united states)\s+(?:federal\s+)?(?:rules?|regulations?)|executive orders?|presidential proclamations?)\b/i.test(text);
   }
 
+  function isTreasuryFiscalQuery(text) {
+    const value = String(text || '');
+
+    const hasUSContext =
+      /\b(?:u\.?s\.?|united states|american|us government|us govt)\b/i.test(value);
+
+    const fiscalTopic =
+      /\b(?:debt|borrowing|budget|deficit|surplus|spending|outlays|receipts|revenue|treasury)\b/i.test(value);
+
+    const namedDataset =
+      /\b(?:debt to the penny|monthly treasury statement|daily treasury statement|treasury fiscal data)\b/i.test(value);
+
+    return namedDataset || (hasUSContext && fiscalTopic);
+  }
+
+  function isInternetArchiveQuery(text) {
+    return /\b(?:internet archive|archive\.org|archived (?:books|documents|newspapers|websites)|historical (?:books|documents|newspapers)|primary sources?|digitized (?:books|documents)|public domain (?:books|texts)|archival (?:records|documents))\b/i.test(String(text || ''));
+  }
+
   function shouldResearch(text) {
     const t = String(text || '').trim();
     if (!t) return false;
-	    if (
-      isClinicalTrialsQuery(t) ||
-      isNasaEarthEventQuery(t) ||
-      isFederalRegisterQuery(t)
-    ) return true;
+   if (
+     isClinicalTrialsQuery(t) ||
+     isNasaEarthEventQuery(t) ||
+     isFederalRegisterQuery(t) ||
+     isTreasuryFiscalQuery(t) ||
+     isInternetArchiveQuery(t) ||
+     isAcademicQuery(t)
+   ) return true;
     if (/\b(search|look\s*up|lookup|research|find out|latest|current|today|yesterday|this week|right now|news|who is|who was|who won|what happened|when did|where is|source|sources|fact.?check|verify|weather|forecast|exchange rate|convert|books about|research paper|academic papers|define|definition|meaning of|dictionary|species|taxonomy|biodiversity|earthquake|tv show|tv series|pokemon|pokémon|npm package|pypi|python package|gdp|gross domestic product|inflation|consumer prices|unemployment|population|life expectancy|exports|imports|economic indicators|world bank data|headlines|current events)\b/i.test(t)) return true;
     if (/^what is\s+(?!your name\b|your job\b|your purpose\b|your favourite\b|your favorite\b).{2,}\??$/i.test(t)) return true;
     return t.split(/\s+/).length >= 10 && /\?/.test(t);
@@ -3898,6 +4048,347 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
       url,
       text: `Latest available observation: ${formatted} · Year: ${latest.date} · Indicator code: ${indicator.id}. World Bank observations can be revised and may lag behind the current year.`
     }];
+  }
+
+  // arXiv: scientific paper metadata and abstracts.
+  async function arxivResearch(text, limit, signal) {
+    const cleaned = String(text || '')
+      .replace(/^\s*(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:find|search(?: for)?|show me|look up)\s+/i, '')
+      .replace(/\b(?:arxiv|research|academic|scientific|paper|papers|latest|recent|about|on|for|please|show|find|search|me|the)\b/ig, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const stopWords = new Set([
+      'and', 'the', 'for', 'with', 'from', 'into',
+      'about', 'what', 'does', 'how', 'in', 'of',
+      'to', 'a', 'an', 'is', 'by', 'using'
+    ]);
+
+    const terms = (cleaned.match(/[a-z0-9][a-z0-9.+-]*/ig) || [])
+      .filter(term => !stopWords.has(term.toLowerCase()))
+      .slice(0, 6);
+
+    if (!terms.length) return [];
+
+    const searchQuery = terms
+      .map(term => `all:${term}`)
+      .join(' AND ');
+
+    const params = new URLSearchParams({
+      search_query: searchQuery,
+      start: '0',
+      max_results: String(Math.min(limit, 5)),
+      sortBy: 'relevance',
+      sortOrder: 'descending'
+    });
+
+    await waitForArxivRateLimit(signal);
+
+    const xmlText = await fetchText(
+      `https://export.arxiv.org/api/query?${params}`,
+      signal,
+      18000
+    );
+
+    const xml = new DOMParser().parseFromString(
+      xmlText,
+      'application/xml'
+    );
+
+    if (xml.getElementsByTagName('parsererror').length) {
+      throw new Error('arXiv returned XML that could not be parsed.');
+    }
+
+    const atomNS = 'http://www.w3.org/2005/Atom';
+
+    const readAtom = (node, name) =>
+      node.getElementsByTagNameNS(atomNS, name)[0]
+        ?.textContent?.trim() || '';
+
+    const entries = Array.from(
+      xml.getElementsByTagNameNS(atomNS, 'entry')
+    );
+
+    return entries.map(entry => {
+      const id = readAtom(entry, 'id')
+        .replace(/^http:/i, 'https:');
+
+      const links = Array.from(
+        entry.getElementsByTagNameNS(atomNS, 'link')
+      );
+
+      const alternate = links.find(
+        link => link.getAttribute('rel') === 'alternate'
+      );
+
+      const url = safeSourceUrl(
+        alternate?.getAttribute('href') || id
+      );
+
+      const authors = Array.from(
+        entry.getElementsByTagNameNS(atomNS, 'author')
+      )
+        .map(author => readAtom(author, 'name'))
+        .filter(Boolean)
+        .slice(0, 4);
+
+      const categories = Array.from(
+        entry.getElementsByTagNameNS(atomNS, 'category')
+      )
+        .map(category => category.getAttribute('term'))
+        .filter(Boolean)
+        .slice(0, 5);
+
+      const title = readAtom(entry, 'title')
+        .replace(/\s+/g, ' ');
+
+      const abstract = readAtom(entry, 'summary')
+        .replace(/\s+/g, ' ')
+        .slice(0, 700);
+
+      const published = readAtom(entry, 'published')
+        .slice(0, 10);
+
+      return {
+        source: 'arXiv',
+        title: title || 'arXiv research paper',
+        url,
+        text: [
+          authors.length ? `Authors: ${authors.join(', ')}` : '',
+          published ? `Published: ${published}` : '',
+          categories.length ? `Categories: ${categories.join(', ')}` : '',
+          abstract ? `Abstract: ${abstract}` : ''
+        ].filter(Boolean).join(' · ')
+      };
+
+    }).filter(item => item.url && item.title);
+  }
+
+
+  // U.S. Treasury Fiscal Data: national debt and monthly budget data.
+  async function treasuryFiscalResearch(text, signal) {
+    const value = String(text || '');
+
+    const base =
+      'https://api.fiscaldata.treasury.gov/services/api/fiscal_service';
+
+    const isDebtQuery =
+      /\b(?:debt|borrowing|public debt)\b/i.test(value);
+
+    if (isDebtQuery) {
+      const params = new URLSearchParams({
+        fields: 'record_date,tot_pub_debt_out_amt,debt_held_public_amt,intragov_hold_amt',
+        sort: '-record_date',
+        'page[size]': '1',
+        format: 'json'
+      });
+
+      const data = await fetchJSON(
+        `${base}/v2/accounting/od/debt_to_penny?${params}`,
+        signal
+      );
+
+      const latest = data?.data?.[0];
+
+      if (!latest) return [];
+
+      const money = amount => {
+        const number = Number(amount);
+
+        return Number.isFinite(number)
+          ? `$${number.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
+          : String(amount ?? 'not available');
+      };
+
+      return [{
+        source: 'U.S. Treasury Fiscal Data',
+        title: 'U.S. Total Public Debt Outstanding',
+        url: 'https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/',
+        text: [
+          `Record date: ${latest.record_date || 'unknown'}`,
+          `Total public debt: ${money(latest.tot_pub_debt_out_amt)}`,
+          `Debt held by the public: ${money(latest.debt_held_public_amt)}`,
+          `Intragovernmental holdings: ${money(latest.intragov_hold_amt)}`,
+          'This daily dataset is normally updated after the previous business day. It describes U.S. federal debt, not household or state debt.'
+        ].join(' · ')
+      }];
+    }
+
+    const wantsOutlays =
+      /\b(?:spending|outlays|expenditure|expenditures)\b/i.test(value);
+
+    const wantsReceipts =
+      /\b(?:revenue|receipts|tax collections|tax revenue)\b/i.test(value);
+
+    const table = wantsOutlays
+      ? 'mts_table_5'
+      : wantsReceipts
+        ? 'mts_table_4'
+        : 'mts_table_1';
+
+    const params = new URLSearchParams({
+      sort: '-record_date',
+      'page[size]': '100',
+      format: 'json'
+    });
+
+    const data = await fetchJSON(
+      `${base}/v1/accounting/mts/${table}?${params}`,
+      signal
+    );
+
+    const rows = Array.isArray(data?.data)
+      ? data.data
+      : [];
+
+    if (!rows.length) return [];
+
+    const latestDate =
+      rows.find(row => row?.record_date)?.record_date || '';
+
+    const latestRows = rows.filter(
+      row => !latestDate || row.record_date === latestDate
+    );
+
+    const details = latestRows.map(row => {
+      const label =
+        row.classification_desc ||
+        row.classification_id ||
+        'Government summary';
+
+      const amounts = Object.entries(row)
+        .filter(([key, amount]) =>
+          /(?:_amt|_amount)$/i.test(key) &&
+          amount !== null &&
+          amount !== ''
+        )
+        .slice(0, 4)
+        .map(([key, amount]) => {
+          const number = Number(amount);
+
+          const formatted = Number.isFinite(number)
+            ? number.toLocaleString('en-US', { maximumFractionDigits: 2 })
+            : String(amount);
+
+          return `${key.replace(/_/g, ' ')}: ${formatted} million USD`;
+        });
+
+      return amounts.length
+        ? `${label}: ${amounts.join('; ')}`
+        : '';
+
+    }).filter(Boolean).slice(0, 8);
+
+    if (!details.length) return [];
+
+    const topic = wantsOutlays
+      ? 'U.S. federal outlays'
+      : wantsReceipts
+        ? 'U.S. federal receipts'
+        : 'U.S. federal receipts, outlays and budget balance';
+
+    return [{
+      source: 'U.S. Treasury Fiscal Data',
+      title: `${topic} · Monthly Treasury Statement`,
+      url: 'https://fiscaldata.treasury.gov/datasets/monthly-treasury-statement/',
+      text:
+        `Latest available reporting date: ${latestDate || 'not supplied'}. ` +
+        'MTS figures are reported in millions of U.S. dollars. ' +
+        `${details.join(' | ')}. ` +
+        'Rows are published Treasury classifications; do not add subtotal rows together.'
+    }];
+  }
+
+
+  // Internet Archive: searchable catalogue metadata.
+  async function internetArchiveResearch(text, limit, signal) {
+    const value = String(text || '');
+
+    const mediaType =
+      /\b(?:software|computer programs|archived games)\b/i.test(value)
+        ? 'software'
+        : /\b(?:audio|radio recordings|sound recordings)\b/i.test(value)
+          ? 'audio'
+          : /\b(?:films|movies|video recordings)\b/i.test(value)
+            ? 'movies'
+            : 'texts';
+
+    const cleaned = value
+      .replace(/^\s*(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:search|find|show|look up)\s+/i, '')
+      .replace(/\b(?:internet archive|archive\.org|archived|archive|historical|primary sources?|digitized|public domain|books?|documents?|newspapers?|records?|software|audio|films?|movies|videos?|for|about|on|the|me|please)\b/ig, ' ')
+      .replace(/[?!,;:]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const stopWords = new Set([
+      'and', 'the', 'for', 'about', 'from', 'with', 'in', 'of'
+    ]);
+
+    const terms = (cleaned.match(/[a-z0-9][a-z0-9'-]*/ig) || [])
+      .filter(term => !stopWords.has(term.toLowerCase()))
+      .slice(0, 8);
+
+    if (!terms.length) return [];
+
+    const params = new URLSearchParams();
+
+    params.set(
+      'q',
+      `${terms.join(' ')} AND mediatype:${mediaType}`
+    );
+
+    [
+      'identifier',
+      'title',
+      'creator',
+      'date',
+      'mediatype',
+      'description',
+      'subject'
+    ].forEach(field => params.append('fl[]', field));
+
+    params.set('rows', String(Math.min(limit, 5)));
+    params.set('page', '1');
+    params.set('output', 'json');
+
+    const data = await fetchJSON(
+      `https://archive.org/advancedsearch.php?${params}`,
+      signal
+    );
+
+    const docs = Array.isArray(data?.response?.docs)
+      ? data.response.docs
+      : [];
+
+    const asText = item =>
+      Array.isArray(item)
+        ? item.slice(0, 4).join(', ')
+        : String(item || '');
+
+    return docs.map(item => {
+      const identifier = String(item.identifier || '').trim();
+
+      if (!identifier) return null;
+
+      const description = asText(item.description)
+        .replace(/\s+/g, ' ')
+        .slice(0, 550);
+
+      return {
+        source: 'Internet Archive',
+        title: asText(item.title) || identifier,
+        url: `https://archive.org/details/${encodeURIComponent(identifier)}`,
+        text: [
+          item.creator ? `Creator: ${asText(item.creator)}` : '',
+          item.date ? `Date: ${asText(item.date)}` : '',
+          item.mediatype ? `Media type: ${asText(item.mediatype)}` : '',
+          item.subject ? `Subjects: ${asText(item.subject)}` : '',
+          description ? `Description: ${description}` : '',
+          'Search result metadata only; check the item record for access conditions and rights information.'
+        ].filter(Boolean).join(' · ')
+      };
+
+    }).filter(Boolean);
   }
 
   async function federalRegisterResearch(text, limit, signal) {
@@ -4199,7 +4690,26 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     const tasks = [];
     // Topic-specific sources are added first, so a shallow search still chooses relevant data.
     if (isNewsQuery(text)) tasks.push({ name: 'GDELT News', run: () => gdeltNewsResearch(text, limit, signal) });
-    if (isWorldBankQuery(text)) tasks.push({ name: 'World Bank Indicators', run: () => worldBankResearch(text, signal) });
+    if (isWorldBankQuery(text)) {
+     tasks.push({
+       name: 'World Bank Indicators',
+       run: () => worldBankResearch(text, signal)
+     });
+   }
+
+   if (isTreasuryFiscalQuery(text)) {
+     tasks.push({
+       name: 'U.S. Treasury Fiscal Data',
+       run: () => treasuryFiscalResearch(text, signal)
+     });
+   }
+
+   if (isInternetArchiveQuery(text)) {
+     tasks.push({
+       name: 'Internet Archive',
+       run: () => internetArchiveResearch(text, limit, signal)
+     });
+   }
 
     if (isClinicalTrialsQuery(text)) {
       tasks.push({
@@ -4229,8 +4739,16 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     if (isTVQuery(text)) tasks.push({ name: 'TVMaze', run: () => tvMazeResearch(query, limit, signal) });
     if (isPokemonQuery(text)) tasks.push({ name: 'PokéAPI', run: () => pokemonResearch(text, limit, signal) });
     if (isBookQuery(text)) tasks.push({ name: 'Open Library', run: () => openLibraryResearch(query, limit, signal) });
-    if (isAcademicQuery(text)) {
-      tasks.push({ name: 'OpenAlex', run: () => openAlexResearch(query, limit, signal) });
+   if (isAcademicQuery(text)) {
+     tasks.push({
+       name: 'OpenAlex',
+       run: () => openAlexResearch(query, limit, signal)
+     });
+
+     tasks.push({
+       name: 'arXiv',
+       run: () => arxivResearch(text, limit, signal)
+     });
       if (depth !== 'low') tasks.push({ name: 'Europe PMC', run: () => europePmcResearch(query, limit, signal) });
       if (depth === 'high') tasks.push({ name: 'Crossref', run: () => crossrefResearch(query, limit, signal) });
     }
