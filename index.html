@@ -4777,9 +4777,11 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     const maxProviders = depth === 'low' ? 3 : depth === 'medium' ? 6 : 9;
     const selected = tasks.slice(0, maxProviders);
     setWorkingForActiveChat(`Searching ${selected.map(task => task.name).join(', ')}…`);
-    const settled = await Promise.allSettled(
-      selected.map(task => task.run())
-    );
+const settled = await Promise.allSettled(
+  selected.map(task =>
+    Promise.resolve().then(() => task.run())
+  )
+);
 
     if (signal.aborted) {
       throw new DOMException('Request stopped', 'AbortError');
@@ -4978,8 +4980,20 @@ $('removeAttachment')?.click();
         try {
           sources = await research(typedText, depth, signal);
         } catch (error) {
-          if (signal.aborted) throw new DOMException('Request stopped', 'AbortError');
+          if (signal.aborted) {
+            throw new DOMException('Request stopped', 'AbortError');
+          }
+
+          const reason = String(
+            error?.message || error
+          ).slice(0, 240);
+
           console.warn('NEXORA research lookup issue:', error);
+
+          sources = [];
+          sources.diagnostics = [
+            `Research router failed: ${reason}`
+          ];
         }
       }
 
