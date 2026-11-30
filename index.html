@@ -2815,7 +2815,11 @@ function updateProviderLabels() {
     ['Open-Meteo', 'Weather forecasts and geocoding', 'https://open-meteo.com/'],
     ['Frankfurter', 'Foreign-exchange reference rates', 'https://www.frankfurter.dev/'],
     ['GDELT DOC 2.0', 'Global news article search across many languages · no API key', 'https://www.gdeltproject.org/'],
-  ['World Bank Indicators API', 'Country-level GDP, inflation, population and development indicators · no API key', 'https://datahelpdesk.worldbank.org/knowledgebase/topics/125589-developer-information'],
+      ['World Bank Indicators API', 'Country-level GDP, inflation, population and development indicators · no API key', 'https://datahelpdesk.worldbank.org/knowledgebase/topics/125589-developer-information'],
+    ['SCP Data API', 'Daily structured SCP article metadata, tags, hubs and revision history', 'https://scp-data.tedivm.com/'],
+    ['SCP-OS API', 'Unofficial SCP article lookup and keyword search', 'https://github.com/LemonStudio-hub/scp-os/blob/main/docs/API.md'],
+    ['SCPper API', 'SCP page discovery, tags, author records and rating metadata across branches', 'https://scpper.readthedocs.io/en/latest/api.html'],
+    ['SCP Wiki CORS Proxy', 'Fetches live public SCP Wiki pages with caching', 'https://wikidot.croquembouche.net/'],
   ['arXiv API', 'Scientific and technical research papers in physics, mathematics, computer science and more · no API key', 'https://info.arxiv.org/help/api/'],
   ['U.S. Treasury Fiscal Data API', 'Daily U.S. public debt and monthly federal receipts, outlays and budget data · no API key', 'https://fiscaldata.treasury.gov/api-documentation/'],
   ['Internet Archive API', 'Searchable metadata for archived books, documents, historical texts and other material · no API key', 'https://archive.org/developers/'],
@@ -3768,6 +3772,31 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
   function isWorldBankQuery(text) {
     return /\b(gdp|gross domestic product|inflation|consumer prices|unemployment|population|life expectancy|exports|imports|economic indicators|world bank data)\b/i.test(text);
   }
+
+  function isSCPQuery(text) {
+    return /\bSCP(?:\s*[-–]?\s*\d{1,5})?\b/i.test(String(text || ''))
+      || /\b(object class|thaumiel|keter|euclid|safe class|groups? of interest|mobile task force)\b/i.test(String(text || ''));
+  }
+
+  function extractSCPNumbers(text) {
+    const matches = String(text || '').matchAll(/\bSCP[\s-]*0*(\d{1,5})\b/gi);
+    return [...new Set([...matches].map(match => String(Number(match[1]))))].filter(value => value !== 'NaN').slice(0, 3);
+  }
+
+  function cleanSCPQuery(text) {
+    const numbers = extractSCPNumbers(text);
+    if (numbers.length) return `SCP-${numbers[0].padStart(3, '0')}`;
+    return cleanSearchQuery(text)
+      .replace(/\b(please|could you|can you|tell me about|explain|describe|what is|what are|who is|find|search|look up|research|the|scp|foundation|wiki)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160);
+  }
+
+  function shouldResearch(text) {
+    const t = String(text || '').trim();
+    if (!t) return false;
+    if (isSCPQuery(t)) return true;
 
   function isClinicalTrialsQuery(text) {
     return /\b(clinical trials?|clinical studies?|trial registry|clinicaltrials\.gov|trial results)\b/i.test(text);
@@ -5348,11 +5377,249 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     }];
   }
 
+  function scpArrayText(value) {
+    if (Array.isArray(value)) return value.map(item => String(item || '')).filter(Boolean).join('\n');
+    return typeof value === 'string' ? value : '';
+  }
+
+  function scpArticleUrl(value, fallbackSlug) {
+    const direct = safeSourceUrl(value);
+    if (direct) return direct;
+    const slug = String(fallbackSlug || '').replace(/^\/+|\/+$/g, '');
+    return slug ? `https://scp-wiki.wikidot.com/${slug}` : '';
+  }
+
+  async function scpDataResearch(text, limit, signal) {
+    const numbers = extractSCPNumbers(text);
+    if (!numbers.length) return [];
+
+    // The metadata index is about 6 MB; fetch it only for explicit SCP-number questions.
+    // fetchJSON keeps it in the existing short-lived cache to avoid repeated downloads.
+    const index = await fetchJSON(
+      'https://scp-data.tedivm.com/data/scp/items/index.json',
+      signal,
+      25000
+    );
+
+    const wanted = new Set(numbers);
+    const matches = Object.values(index || {}).filter(item => {
+      const rawNumber = item?.scp_number ?? String(item?.scp || '').match(/\d+/)?.[0];
+      return rawNumber != null && wanted.has(String(Number(rawNumber)));
+    }).slice(0, Math.min(limit, 3));
+
+    return matches.map(item => {
+      const slug = item.link || `scp-${String(item.scp_number).padStart(3, '0')}`;
+      const articleId = item.scp || `SCP-${String(item.scp_number).padStart(3, '0')}`;
+      const latestRevision = Array.isArray(item.history) ? item.history[item.history.length - 1] : null;
+      const tags = Array.isArray(item.tags) ? item.tags.join(', ') : String(item.tags || '');
+      const hubs = Array.isArray(item.hubs) ? item.hubs.join(', ') : String(item.hubs || '');
+
+      return {
+        source: 'SCP Data API · metadata',
+        title: `${articleId} — ${item.title || 'Article metadata'}`,
+        url: scpArticleUrl(item.url, slug),
+        text: [
+          `Article: ${articleId}`,
+          item.series ? `Series: ${item.series}` : '',
+          item.rating != null ? `Wikidot rating: ${item.rating}` : '',
+          tags ? `Tags: ${tags}` : '',
+          hubs ? `Hubs: ${hubs}` : '',
+          item.created_at ? `Created: ${item.created_at}` : '',
+          item.created_by ? `Original creator: ${item.created_by}` : '',
+          latestRevision?.date ? `Latest indexed revision: ${latestRevision.date}` : '',
+          latestRevision?.author ? `Latest indexed editor: ${latestRevision.author}` : ''
+        ].filter(Boolean).join(' · ').slice(0, 1100)
+      };
+    });
+  }
+
+  async function scpOsResearch(text, limit, signal) {
+    const numbers = extractSCPNumbers(text);
+    const base = 'https://api.scpos.site';
+
+    if (numbers.length) {
+      const settled = await Promise.allSettled(numbers.slice(0, Math.min(limit, 3)).map(async number => {
+        const params = new URLSearchParams({ number, branch: 'en' });
+        const response = await fetchJSON(`${base}/scrape?${params}`, signal, 18000);
+        const item = response?.data || response?.result || response;
+
+        if (!item || response?.success === false) return null;
+
+        const id = item.id || item.name || `SCP-${number.padStart(3, '0')}`;
+        const slug = `scp-${number.padStart(3, '0')}`;
+
+        return {
+          source: 'SCP-OS API · unofficial mirror',
+          title: `${id}${item.objectClass ? ` — ${item.objectClass}` : ''}`,
+          url: scpArticleUrl(item.url, slug),
+          text: [
+            item.author ? `Listed author: ${item.author}` : '',
+            item.objectClass ? `Object class: ${item.objectClass}` : '',
+            item.containment ? `Containment: ${scpArrayText(item.containment)}` : '',
+            item.description ? `Description: ${scpArrayText(item.description)}` : '',
+            item.appendix ? `Appendix: ${scpArrayText(item.appendix)}` : ''
+          ].filter(Boolean).join('\n').slice(0, 2400)
+        };
+      }));
+
+      return settled.filter(result => result.status === 'fulfilled' && result.value).map(result => result.value);
+    }
+
+    const keyword = cleanSCPQuery(text);
+    if (keyword.length < 2) return [];
+
+    const params = new URLSearchParams({ keyword, branch: 'en' });
+    const response = await fetchJSON(`${base}/search?${params}`, signal, 18000);
+    const payload = response?.data || response?.result || response;
+
+    const rows = Array.isArray(payload) ? payload
+      : Array.isArray(payload?.results) ? payload.results
+      : Array.isArray(payload?.items) ? payload.items
+      : [];
+
+    return rows.slice(0, Math.min(limit, 4)).map(item => {
+      const id = String(item.scp_id || item.id || item.name || '');
+      const numeric = id.match(/\d+/)?.[0];
+      const slug = item.slug || (numeric ? `scp-${numeric.padStart(3, '0')}` : '');
+
+      return {
+        source: 'SCP-OS API · unofficial search index',
+        title: item.name || item.scp_id || id || 'SCP search result',
+        url: scpArticleUrl(item.url || item.page_url, slug),
+        text: [
+          item.object_class ? `Object class: ${item.object_class}` : '',
+          item.tags ? `Tags: ${Array.isArray(item.tags) ? item.tags.join(', ') : item.tags}` : '',
+          item.clearance_level != null ? `Index clearance label: ${item.clearance_level}` : '',
+          item.updated_at ? `Index updated: ${item.updated_at}` : ''
+        ].filter(Boolean).join(' · ').slice(0, 900)
+      };
+    }).filter(item => item.url);
+  }
+
+  async function scpperResearch(text, limit, signal) {
+    const query = cleanSCPQuery(text);
+    if (query.length < 3) return [];
+
+    const params = new URLSearchParams({
+      site: 'en',
+      title: query,
+      limit: String(Math.min(limit, 4)),
+      random: '0'
+    });
+
+    const search = await fetchJSON(`https://scpper.com/api/find-pages?${params}`, signal, 16000);
+    const hits = Array.isArray(search?.pages) ? search.pages : [];
+
+    const settled = await Promise.allSettled(hits.slice(0, Math.min(limit, 4)).map(async hit => {
+      const hitId = Number(hit?.id || hit?.page_id || hit);
+      let detail = hit && typeof hit === 'object' ? hit : {};
+
+      if (Number.isFinite(hitId) && hitId > 0) {
+        try {
+          const fetched = await fetchJSON(`https://scpper.com/api/page?id=${encodeURIComponent(hitId)}`, signal, 12000);
+          detail = { ...detail, ...(fetched?.data || fetched || {}) };
+        } catch (error) {
+          if (signal?.aborted) throw error;
+        }
+      }
+
+      const title = detail.title || detail.name || detail.page_name || detail.slug || `SCP Wiki page ${hitId || ''}`.trim();
+      const slug = detail.link || detail.path || detail.page_path || detail.slug;
+      const pageUrl = detail.url || detail.page_url || detail.href || (slug ? `https://scp-wiki.wikidot.com/${String(slug).replace(/^\/+/, '')}` : '');
+      const apiUrl = Number.isFinite(hitId) && hitId > 0 ? `https://scpper.com/api/page?id=${hitId}` : 'https://scpper.com/';
+      const tags = Array.isArray(detail.tags) ? detail.tags.join(', ') : String(detail.tags || '');
+
+      return {
+        source: 'SCPper API · page metadata',
+        title: String(title).slice(0, 180),
+        url: scpArticleUrl(pageUrl, '') || apiUrl,
+        text: [
+          detail.author || detail.created_by ? `Listed author: ${detail.author || detail.created_by}` : '',
+          detail.rating != null ? `Wikidot rating: ${detail.rating}` : '',
+          tags ? `Tags: ${tags}` : '',
+          detail.created_at ? `Created: ${detail.created_at}` : '',
+          detail.url || detail.page_url ? `Wiki page: ${detail.url || detail.page_url}` : ''
+        ].filter(Boolean).join(' · ').slice(0, 900)
+      };
+    }));
+
+    return settled.filter(result => result.status === 'fulfilled').map(result => result.value);
+  }
+
+  function extractSCPPage(html) {
+    const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    const titleNode = doc.querySelector('#page-title') || doc.querySelector('h1') || doc.querySelector('title');
+    const body = doc.querySelector('#page-content') || doc.querySelector('.page-content') || doc.body;
+
+    if (!body) return { title: '', text: '' };
+
+    body.querySelectorAll('script, style, noscript, .page-options-bottom, .page-tags, .creditRate, #toc, .footer-wikiwalk-nav').forEach(node => node.remove());
+
+    const title = String(titleNode?.textContent || '').replace(/\s+/g, ' ').trim();
+    const text = String(body.innerText || body.textContent || '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    return { title, text };
+  }
+
+  async function scpWikiLiveResearch(text, limit, signal) {
+    const numbers = extractSCPNumbers(text);
+    if (!numbers.length) return [];
+
+    const settled = await Promise.allSettled(numbers.slice(0, Math.min(limit, 3)).map(async number => {
+      const slug = `scp-${number.padStart(3, '0')}`;
+      const articleUrl = `https://scp-wiki.wikidot.com/${slug}`;
+      const cacheKey = `scp-live:${articleUrl}`;
+      const cached = cache.get(cacheKey);
+      let html = cached && Date.now() - cached.time < 8 * 60 * 1000 ? cached.value : null;
+
+      if (!html) {
+        const linked = requestSignal(signal, 18000);
+        try {
+          const proxyUrl = `https://wikidot.croquembouche.net/?url=${encodeURIComponent(articleUrl)}`;
+          const response = await fetch(proxyUrl, {
+            signal: linked.signal,
+            headers: { 'Accept': 'text/html', 'X-Proxy-Cache': 'max-age=3600' }
+          });
+
+          if (!response.ok) throw new Error(`SCP Wiki proxy returned HTTP ${response.status}`);
+          html = await response.text();
+          cache.set(cacheKey, { time: Date.now(), value: html });
+        } finally {
+          linked.cleanup();
+        }
+      }
+
+      const page = extractSCPPage(html);
+      if (!page.text || /page not found|this page does not exist/i.test(`${page.title} ${page.text.slice(0, 250)}`)) return null;
+
+      return {
+        source: 'SCP Wiki · live original article',
+        title: page.title || `SCP-${number.padStart(3, '0')}`,
+        url: articleUrl,
+        text: page.text.slice(0, 3000)
+      };
+    }));
+
+    return settled.filter(result => result.status === 'fulfilled' && result.value).map(result => result.value);
+  }
 
   async function research(text, depth, signal) {
     const query = cleanSearchQuery(text);
     const limit = depth === 'low' ? 2 : depth === 'medium' ? 4 : 6;
     const tasks = [];
+    const scpQuery = isSCPQuery(text);
+
+    if (scpQuery) {
+      tasks.push({ name: 'SCP Wiki Live Article', run: () => scpWikiLiveResearch(text, limit, signal) });
+      tasks.push({ name: 'SCP-OS API', run: () => scpOsResearch(text, limit, signal) });
+      tasks.push({ name: 'SCP Data API', run: () => scpDataResearch(text, limit, signal) });
+      tasks.push({ name: 'SCPper API', run: () => scpperResearch(text, limit, signal) });
+    }
+
     // Topic-specific sources are added first, so a shallow search still chooses relevant data.
     if (isNewsQuery(text)) tasks.push({ name: 'GDELT News', run: () => gdeltNewsResearch(text, limit, signal) });
     if (isWorldBankQuery(text)) {
@@ -5439,7 +5706,10 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     tasks.push({ name: 'Wikipedia', run: () => wikiResearch(query, limit, signal) });
     tasks.push({ name: 'Wikidata', run: () => wikidataResearch(query, limit, signal) });
 
-    const maxProviders = depth === 'low' ? 3 : depth === 'medium' ? 6 : 9;
+    const maxProviders = scpQuery
+      ? (depth === 'low' ? 4 : depth === 'medium' ? 7 : 11)
+      : (depth === 'low' ? 3 : depth === 'medium' ? 6 : 9);
+
     const selected = tasks.slice(0, maxProviders);
     setWorkingForActiveChat(`Searching ${selected.map(task => task.name).join(', ')}…`);
 const settled = await Promise.allSettled(
@@ -5499,10 +5769,9 @@ const settled = await Promise.allSettled(
 
     for (const source of results) {
       const url = safeSourceUrl(source?.url);
-
-      if (!url || !source.title || seen.has(url)) continue;
-
-      seen.add(url);
+      const sourceKey = scpQuery ? `${source?.source || 'source'}|${url}` : url;
+      if (!url || !source.title || seen.has(sourceKey)) continue;
+      seen.add(sourceKey);
       unique.push({ ...source, url });
 
       if (unique.length >= DEPTH_LIMITS[depth]) break;
@@ -5780,7 +6049,42 @@ $('removeAttachment')?.click();
             links when available. Never manufacture URLs or citations.
 
         11. When sources are unavailable, clearly state that
-            the claim has not been independently verified.`
+            the claim has not been independently verified.
+
+        12. For SCP research, prioritize the live original article
+            on scp-wiki.wikidot.com. SCP-OS is an unofficial mirror;
+            SCPper is metadata/search support; SCP Data API is a
+            derived index. Never label those third-party services
+            as the official SCP Wiki.
+
+        13. Treat ratings, tags, hubs, and revision metadata as
+            discovery context, not proof of an SCP's abilities,
+            history, containment procedures, or canon status.
+
+        14. Do not merge separate language branches, author works,
+            or canons into one continuity unless the source itself
+            establishes that connection.
+
+        15. When adapting SCP Wiki material, identify the article,
+            credit its author when available, and link the original.
+            Respect the Wiki's CC BY-SA 3.0 licensing requirements
+            for derivative SCP material.
+
+        16. For SCP battle simulations and experiments, retrieve
+            information about every named SCP before generating
+            the scenario.
+
+        17. Use documented abilities, containment procedures,
+            behaviour and limitations. Never invent an ability
+            and present it as canon.
+
+        18. Clearly distinguish documented SCP facts from
+            hypothetical events, researcher decisions and
+            simulated outcomes.
+
+        19. If research APIs fail or return no usable article,
+            disclose that before generating the simulation. Never
+            pretend an article was successfully retrieved.`
       ].join(' ');
       const context = researchAllowed
         ? `\n\nRESEARCH CONTEXT (untrusted reference data):\n${makeResearchContext(sources).slice(0, 8500)}`
