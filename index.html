@@ -4,6 +4,7 @@
         <meta charset="UTF-8"/>
         <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
         <meta name="theme-color" content="#f7f5f0"/>
+        <link rel="icon" href="data:,"/>
         <title>NEXORA — Your space to think</title>
         <style>
             :root {
@@ -3793,11 +3794,6 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
       .slice(0, 160);
   }
 
-  function shouldResearch(text) {
-    const t = String(text || '').trim();
-    if (!t) return false;
-    if (isSCPQuery(t)) return true;
-
   function isClinicalTrialsQuery(text) {
     return /\b(clinical trials?|clinical studies?|trial registry|clinicaltrials\.gov|trial results)\b/i.test(text);
   }
@@ -3832,7 +3828,8 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
   function shouldResearch(text) {
     const t = String(text || '').trim();
     if (!t) return false;
-   if (
+    if (isSCPQuery(t)) return true;
+    if (
      isClinicalTrialsQuery(t) ||
      isNasaEarthEventQuery(t) ||
      isFederalRegisterQuery(t) ||
