@@ -1992,15 +1992,6 @@ try {
   let localEngine = null;
   let localEnginePromise = null;
   const LOCAL_MODEL_ID = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
-  depthWrap.innerHTML = `
-  <span>Search depth</span>
-  <select id="nexoraDepth" aria-label="Research depth">
-    <option value="low">Low · 3 APIs</option>
-    <option value="medium">Medium · 8 APIs</option>
-    <option value="high">High · 15 APIs</option>
-    <option value="max">MAX · 25 APIs</option>
-  </select>
-`;
   const cache = new Map();
   const textCache = new Map();
 
@@ -2061,13 +2052,35 @@ try {
   // Research depth control.
   const depthWrap = document.createElement('label');
   depthWrap.className = 'nx-depth-wrap';
-  depthWrap.innerHTML = '<span>Search depth</span><select id="nexoraDepth" aria-label="Research depth"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>';
-  if (toolsArea && !$('nexoraDepth')) toolsArea.appendChild(depthWrap);
+
+  depthWrap.innerHTML = `
+    <span>Search depth</span>
+    <select id="nexoraDepth" aria-label="Research depth">
+      <option value="low">Low · 3 APIs</option>
+      <option value="medium">Medium · 8 APIs</option>
+      <option value="high">High · 15 APIs</option>
+      <option value="max">MAX · 25 APIs</option>
+    </select>
+  `;
+
+  if (toolsArea && !$('nexoraDepth')) {
+    toolsArea.appendChild(depthWrap);
+  }
+
   const depthSelect = $('nexoraDepth');
+
   if (depthSelect) {
-    try { depthSelect.value = sessionStorage.getItem(DEPTH_KEY) || localStorage.getItem(DEPTH_KEY) || 'medium'; } catch (_) {}
+    try {
+      depthSelect.value =
+        sessionStorage.getItem(DEPTH_KEY) ||
+        localStorage.getItem(DEPTH_KEY) ||
+        'medium';
+    } catch (_) {}
+
     depthSelect.addEventListener('change', () => {
-      try { sessionStorage.setItem(DEPTH_KEY, depthSelect.value); } catch (_) {}
+      try {
+        sessionStorage.setItem(DEPTH_KEY, depthSelect.value);
+      } catch (_) {}
     });
   }
 
