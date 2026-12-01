@@ -3020,7 +3020,11 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
         );
       }
 
-      modelId = onlineModels[0].id;
+      askOpenAICompatible.hordeModelPool = onlineModels
+        .slice(0, 25)
+        .map(model => model.id);
+
+      modelId = askOpenAICompatible.hordeModelPool[0];
 
       askOpenAICompatible.hordeModelId = modelId;
       askOpenAICompatible.hordeModelAt = Date.now();
@@ -3103,7 +3107,8 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     }
 
     let data;
-    const retryLimit = provider === 'aihorde' ? 2 : 0;
+    const triedModels = new Set([cfg.model]);
+    const retryLimit = provider === 'aihorde' ? 3 : 0;
 
     for (let attempt = 0; ; attempt++) {
       try {
@@ -3115,16 +3120,31 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
         });
 
         data = await readJsonResponse(response, cfg.label);
+
+        const apiError =
+          data?.error?.message ||
+          data?.error?.code ||
+          (typeof data?.error === 'string' ? data.error : '') ||
+          data?.message;
+
+        if (apiError) {
+          throw new Error(String(apiError));
+        }
+
+        if (!data?.choices?.[0]) {
+          throw new Error(`${cfg.label} returned no choices.`);
+        }
+
         break;
 
       } catch (error) {
         const message = String(error?.message || error);
 
         const retryable =
-          /HTTP 5\d\d|\b502\b|\b503\b|\b504\b|bad gateway|gateway timeout|worker.*fault|failed to fetch|networkerror|network request failed/i.test(message);
+          provider === 'aihorde' &&
+          /ChatRequestFaulted|ChatWorkerFault|HTTP 5\d\d|\b502\b|\b503\b|\b504\b|bad gateway|gateway timeout|returned no choices|empty response/i.test(message);
 
         if (
-          provider !== 'aihorde' ||
           !retryable ||
           attempt >= retryLimit ||
           signal.aborted
@@ -3132,14 +3152,22 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
           throw error;
         }
 
-        const retryNumber = attempt + 1;
+        const nextModel =
+          (askOpenAICompatible.hordeModelPool || [])
+            .find(id => !triedModels.has(id));
+
+        if (nextModel) {
+          cfg.model = nextModel;
+          triedModels.add(nextModel);
+          askOpenAICompatible.hordeModelId = nextModel;
+        }
 
         setWorkingForActiveChat(
-          `AI Horde worker failed · retrying ${retryNumber}/${retryLimit}…`
+          `AI Horde worker failed · retrying ${attempt + 1}/${retryLimit}…`
         );
 
         await new Promise(resolve =>
-          setTimeout(resolve, 900 * retryNumber)
+          setTimeout(resolve, 1200 * (attempt + 1))
         );
 
         if (signal.aborted) {
@@ -3815,9 +3843,9 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
   }
 
   function isAcademicQuery(text) {
-    return /\b(arxiv|preprint|research paper|papers|academic|scientific|study|studies|journal|citation|peer.?reviewed|scholar|publication)\b/i.test(text);
+    return /\b(arxiv|preprint|research paper|papers|academic|scientific|study|studies|journal|citation|peer.?reviewed|scholar|publication|medical physics|radiation biology|acute radiation syndrome|radiation injury|radiation exposure|ionizing radiation|hematopoietic|bone marrow|neutron radiation|gamma radiation|cesium[- ]?137)\b/i.test(String(text || ''));
   }
-
+  
   function isDictionaryQuery(text) {
     return /\b(define|definition of|meaning of|what does .{1,60} mean|dictionary|spell the word)\b/i.test(text);
   }
@@ -3850,7 +3878,7 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
   // New domain-specific triggers. These are intentionally narrow so the
   // additional services run only when their data is relevant.
   function isPubMedQuery(text) {
-    return /\b(pubmed|medical literature|biomedical paper|biomedical research|medical research paper|clinical paper|journal article about (?:cancer|gene|protein|disease|medicine))\b/i.test(String(text || ''));
+    return /\b(pubmed|medical literature|biomedical paper|biomedical research|medical research paper|clinical paper|journal article about (?:cancer|gene|protein|disease|medicine)|medical physics|radiation biology|acute radiation syndrome|radiation injury|radiation exposure|ionizing radiation|radiation dose|hematopoietic|bone marrow|neutron radiation|gamma radiation|cesium[- ]?137|stem[- ]?cell)\b/i.test(String(text || ''));
   }
 
   function isPubChemQuery(text) {
