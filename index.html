@@ -1947,7 +1947,7 @@ try {
 <script>
 
 /*
-  NEXORA — unified local AI + public research connector (v5)
+  NEXORA — unified local AI + public research connector (v8)
   INSTALL: keep the original app script, remove every older AI connector block, then paste this
   entire <script> block immediately before </body>, after the original UI script.
 
@@ -1957,11 +1957,11 @@ try {
   Groq GPT-OSS and Mistral Small have been removed from the zero-cost
   automatic fallback because their API pricing/access may require billing.
 
-  Research APIs (no API key): Wikipedia, Wikidata, OpenAlex, Crossref,
-  Europe PMC, Stack Exchange, Hacker News, GitHub public repositories,
-  npm Registry, PyPI project metadata, GBIF biodiversity, USGS earthquakes,
-  TVMaze, PokéAPI, Free Dictionary, Open Library, Open-Meteo, Frankfurter,
-  GDELT global news search, and World Bank economic indicators. Gemini uses
+  Research APIs (no user API key): the existing public knowledge, scholarly,
+  software, science, news, weather, finance and SCP sources, plus 15 new
+  connectors for PubMed, PubChem, UniProt, DataCite, Hugging Face, GitLab,
+  Library of Congress, The Met, Eurostat, Spaceflight News, Gutendex,
+  DuckDuckGo Instant Answers, ISS tracking, Nager.Date and Sunrise-Sunset. Gemini uses
   only the free-tier gemini-3.1-flash-lite model and requires an unbilled project.
   Public GET research calls can retry through cors.dev when a file:// null-origin
   CORS restriction blocks a direct request.
@@ -2831,6 +2831,27 @@ function updateProviderLabels() {
     ['NASA EONET', 'Active natural events worldwide, including wildfires, storms and volcanoes', 'https://eonet.gsfc.nasa.gov/docs/v3'],
     ['Federal Register API (US)', 'US federal rules, proposed regulations, notices and executive documents · no API key', 'https://www.federalregister.gov/developers/documentation/api/v1']
   ];
+
+  // Additional no-key public data services. Each entry below has a matching
+  // adapter and a topic-specific route in research(); this is not a name-only list.
+  RESEARCH_APIS.push(
+    ['PubMed E-utilities', 'Biomedical and medical research articles, abstracts and publication records · no API key (rate-limited)', 'https://www.ncbi.nlm.nih.gov/books/NBK25501/'],
+    ['PubChem PUG REST', 'Chemical compound identifiers, molecular formulae, molecular weights and IUPAC names · no API key', 'https://pubchem.ncbi.nlm.nih.gov/docs/pug-rest'],
+    ['UniProt REST', 'Reviewed protein records, gene names, organisms and protein-function metadata · no API key', 'https://www.uniprot.org/api-documentation'],
+    ['DataCite Public API', 'Searches public DOI metadata for research datasets, software and scholarly outputs · no API key', 'https://support.datacite.org/docs/rest-api'],
+    ['Hugging Face Hub', 'Public AI model metadata, downloads, likes and task tags · no API key for public records', 'https://huggingface.co/docs/hub/api'],
+    ['GitLab Projects API', 'Searches publicly visible GitLab projects and repository metadata · no API key', 'https://docs.gitlab.com/api/projects/'],
+    ['Library of Congress JSON API', 'Searches digitized books, photographs, maps, manuscripts and US historical records · no API key', 'https://www.loc.gov/apis/json-and-yaml/'],
+    ['The Met Collection API v1.1', 'Searches The Metropolitan Museum of Art public collection and artwork records · no API key', 'https://metmuseum.github.io/'],
+    ['Eurostat Statistics API', 'Official European and euro-area GDP, unemployment, inflation and population statistics · no API key', 'https://ec.europa.eu/eurostat/web/user-guides/data-browser/api-data-access'],
+    ['Spaceflight News API v4', 'Spaceflight, launch, mission and space-industry reporting · free public API, no API key', 'https://api.spaceflightnewsapi.net/v4/docs/'],
+    ['Gutendex / Project Gutenberg', 'Searches public-domain books and returns author, subjects and ebook records · no API key', 'https://gutendex.com/'],
+    ['DuckDuckGo Instant Answers', 'Optional instant-answer abstracts and related topics; not a full web-search index · no API key', 'https://api.duckduckgo.com/'],
+    ['Where the ISS at API', 'Current International Space Station position, altitude, velocity and visibility · no API key', 'https://docs.wheretheiss.at/'],
+    ['Nager.Date Public Holidays v4', 'National and regional public-holiday calendars for 200+ countries · no API key', 'https://nagerholidays.com/api'],
+    ['Sunrise-Sunset API v2', 'Local sunrise, sunset, solar noon, twilight and golden-hour times · no API key; attribution link included', 'https://sunrise-sunset.org/api']
+  );
+
   function openResearchCatalogue() {
     const modal = $('modal');
     const backdrop = $('modalBackdrop');
@@ -3767,6 +3788,68 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     return /\b(pypi|python package|package on pypi)\b/i.test(text);
   }
 
+  // New domain-specific triggers. These are intentionally narrow so the
+  // additional services run only when their data is relevant.
+  function isPubMedQuery(text) {
+    return /\b(pubmed|medical literature|biomedical paper|biomedical research|medical research paper|clinical paper|journal article about (?:cancer|gene|protein|disease|medicine))\b/i.test(String(text || ''));
+  }
+
+  function isPubChemQuery(text) {
+    return /\b(pubchem|chemical compound|molecular formula|molecular weight of|iupac name|chemical properties|compound properties|cas number)\b/i.test(String(text || ''));
+  }
+
+  function isUniProtQuery(text) {
+    return /\b(uniprot|protein sequence|protein function|protein database|gene protein|protein record|what protein does|protein information for)\b/i.test(String(text || ''));
+  }
+
+  function isDataCiteQuery(text) {
+    return /\b(datacite|dataset doi|software doi|research dataset|doi metadata|find doi|doi record|data citation)\b/i.test(String(text || ''));
+  }
+
+  function isHuggingFaceQuery(text) {
+    return /\b(hugging ?face|huggingface|hf hub|open[- ]weight models?|llm models? (?:on|from|in) the hub|public ai models?|ai model catalogue|search ai models?)\b/i.test(String(text || ''));
+  }
+
+  function isGitLabQuery(text) {
+    return /\b(gitlab|gitlab projects?|gitlab repositories|gitlab repos)\b/i.test(String(text || ''));
+  }
+
+  function isLocQuery(text) {
+    return /\b(library of congress|loc\.gov|congressional library|us historical (?:photos|maps|documents)|historical (?:photographs|maps) from the us)\b/i.test(String(text || ''));
+  }
+
+  function isMetMuseumQuery(text) {
+    return /\b(met museum|metropolitan museum|met collection|met museum artwork|artwork at the met|paintings at the met)\b/i.test(String(text || ''));
+  }
+
+  function isEurostatQuery(text) {
+    return /\b(eurostat|euro area statistics|european union statistics|eu statistics|eu (?:gdp|unemployment|inflation|population)|european (?:gdp|unemployment|inflation|population)|eurozone (?:gdp|unemployment|inflation))\b/i.test(String(text || ''));
+  }
+
+  function isSpaceflightNewsQuery(text) {
+    return /\b(spaceflight news|space launch news|space mission news|latest space industry news|rocket launch news|space exploration headlines|space news articles)\b/i.test(String(text || ''));
+  }
+
+  function isGutenbergQuery(text) {
+    return /\b(project gutenberg|gutendex|public[- ]domain books?|free classic novels?|gutenberg ebooks?)\b/i.test(String(text || ''));
+  }
+
+  function isDuckDuckGoInstantQuery(text) {
+    return /\b(duckduckgo|duck duck go|instant answer api|instant answer about|quick instant answer for)\b/i.test(String(text || ''));
+  }
+
+  function isISSQuery(text) {
+    return /\b(where is (?:the )?iss|iss (?:current )?(?:location|position)|international space station (?:location|position)|track the iss|iss altitude|iss velocity)\b/i.test(String(text || ''));
+  }
+
+  function isPublicHolidayQuery(text) {
+    return /\b(public holidays?|national holidays?|bank holidays?|holiday calendar|next holidays?|holidays? in (?:india|the uk|united kingdom|us|usa|united states|canada|australia|germany|france|japan|singapore))\b/i.test(String(text || ''));
+  }
+
+  function isSunriseSunsetQuery(text) {
+    return /\b(sunrise|sunset|sun rise|sun set|dawn|dusk|civil twilight|solar noon|golden hour)\b/i.test(String(text || ''));
+  }
+
   function isWeatherQuery(text) {
     return /\b(weather|forecast|temperature|rain chance)\b/i.test(text);
   }
@@ -3845,7 +3928,22 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
      isFederalRegisterQuery(t) ||
      isTreasuryFiscalQuery(t) ||
      isInternetArchiveQuery(t) ||
-     isAcademicQuery(t)
+     isAcademicQuery(t) ||
+     isPubMedQuery(t) ||
+     isPubChemQuery(t) ||
+     isUniProtQuery(t) ||
+     isDataCiteQuery(t) ||
+     isHuggingFaceQuery(t) ||
+     isGitLabQuery(t) ||
+     isLocQuery(t) ||
+     isMetMuseumQuery(t) ||
+     isEurostatQuery(t) ||
+     isSpaceflightNewsQuery(t) ||
+     isGutenbergQuery(t) ||
+     isDuckDuckGoInstantQuery(t) ||
+     isISSQuery(t) ||
+     isPublicHolidayQuery(t) ||
+     isSunriseSunsetQuery(t)
    ) return true;
     if (/\b(search|look\s*up|lookup|research|find out|latest|current|today|yesterday|this week|right now|news|who is|who was|who won|what happened|when did|where is|source|sources|fact.?check|verify|weather|forecast|exchange rate|convert|books about|research paper|academic papers|define|definition|meaning of|dictionary|species|taxonomy|biodiversity|earthquake|tv show|tv series|pokemon|pokémon|npm package|pypi|python package|gdp|gross domestic product|inflation|consumer prices|unemployment|population|life expectancy|exports|imports|economic indicators|world bank data|headlines|current events)\b/i.test(t)) return true;
     if (/^what is\s+(?!your name\b|your job\b|your purpose\b|your favourite\b|your favorite\b).{2,}\??$/i.test(t)) return true;
@@ -5853,6 +5951,355 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
     return settled.filter(result => result.status === 'fulfilled' && result.value).map(result => result.value);
   }
 
+  // ============================================================
+  // ADDITIONAL FREE PUBLIC RESEARCH CONNECTORS (NO USER API KEYS)
+  // All adapters use the shared timeout, cancellation and cache layer.
+  // They make bounded public GET requests and return source-linked records.
+  // ============================================================
+
+  function topicSubject(text, removePattern, maxLength = 120) {
+    return String(text || '')
+      .replace(removePattern, ' ')
+      .replace(/[?!;:]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, maxLength);
+  }
+
+  async function pubMedResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(pubmed|medical literature|biomedical paper|biomedical research|medical research paper|clinical paper|journal article|find|search|research|papers?|articles?|about|on|please|can you|could you)\b/ig, 150);
+    if (!query) return [];
+
+    const searchParams = new URLSearchParams({
+      db: 'pubmed', term: query, retmode: 'json',
+      retmax: String(Math.min(limit, 5)), sort: 'relevance', tool: 'NEXORA'
+    });
+    const search = await fetchJSON(
+      `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?${searchParams}`,
+      signal, 16000
+    );
+    const ids = (search?.esearchresult?.idlist || []).filter(Boolean).slice(0, Math.min(limit, 5));
+    if (!ids.length) return [];
+
+    const fetchParams = new URLSearchParams({
+      db: 'pubmed', id: ids.join(','), retmode: 'xml', tool: 'NEXORA'
+    });
+    const xmlText = await fetchText(
+      `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?${fetchParams}`,
+      signal, 18000
+    );
+    const xml = new DOMParser().parseFromString(xmlText, 'application/xml');
+    if (xml.querySelector('parsererror')) throw new Error('PubMed returned malformed XML.');
+
+    return Array.from(xml.querySelectorAll('PubmedArticle')).map(article => {
+      const pmid = article.querySelector('PMID')?.textContent?.trim() || '';
+      const title = (article.querySelector('ArticleTitle')?.textContent || 'PubMed article').replace(/\s+/g, ' ').trim();
+      const abstract = Array.from(article.querySelectorAll('AbstractText'))
+        .map(node => `${node.getAttribute('Label') ? node.getAttribute('Label') + ': ' : ''}${node.textContent || ''}`)
+        .join(' ').replace(/\s+/g, ' ').trim().slice(0, 850);
+      const journal = article.querySelector('Journal Title')?.textContent?.trim()
+        || article.querySelector('Journal > ISOAbbreviation')?.textContent?.trim() || '';
+      const year = article.querySelector('PubDate Year')?.textContent?.trim()
+        || article.querySelector('PubDate MedlineDate')?.textContent?.trim() || '';
+      return {
+        source: 'PubMed / NCBI E-utilities',
+        title,
+        url: pmid ? `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(pmid)}/` : 'https://pubmed.ncbi.nlm.nih.gov/',
+        text: [journal, year ? `Year: ${year}` : '', abstract ? `Abstract: ${abstract}` : 'Abstract unavailable in this record'].filter(Boolean).join(' · ')
+      };
+    }).filter(item => item.title);
+  }
+
+  async function pubChemResearch(text, signal) {
+    const compound = topicSubject(text, /\b(pubchem|chemical compound|molecular formula|molecular weight|iupac name|chemical properties|compound properties|cas number|what is|tell me about|look up|search|find|for|of|the|please|can you|could you)\b/ig, 90);
+    if (!compound) return [];
+
+    const properties = 'MolecularFormula,MolecularWeight,IUPACName';
+    const url = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(compound)}/property/${properties}/JSON`;
+    const data = await fetchJSON(url, signal, 18000);
+    const item = data?.PropertyTable?.Properties?.[0];
+    if (!item) return [];
+    const cid = item.CID;
+    return [{
+      source: 'PubChem PUG REST',
+      title: `${compound} · PubChem compound record`,
+      url: `https://pubchem.ncbi.nlm.nih.gov/compound/${encodeURIComponent(String(cid || compound))}`,
+      text: [
+        cid ? `PubChem CID: ${cid}` : '',
+        item.MolecularFormula ? `Molecular formula: ${item.MolecularFormula}` : '',
+        item.MolecularWeight ? `Molecular weight: ${item.MolecularWeight} g/mol` : '',
+        item.IUPACName ? `IUPAC name: ${item.IUPACName}` : ''
+      ].filter(Boolean).join(' · ')
+    }];
+  }
+
+  async function uniProtResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(uniprot|protein sequence|protein function|protein database|gene protein|protein record|what protein does|protein information for|search|find|look up|tell me about|please|can you|could you)\b/ig, 110);
+    if (!query) return [];
+    const params = new URLSearchParams({
+      query, format: 'json', size: String(Math.min(limit, 5)),
+      fields: 'accession,protein_name,organism_name,gene_names,reviewed'
+    });
+    const data = await fetchJSON(`https://rest.uniprot.org/uniprotkb/search?${params}`, signal, 18000);
+    return (data?.results || []).map(record => {
+      const accession = record.primaryAccession || '';
+      const protein = record.proteinDescription?.recommendedName?.fullName?.value
+        || record.proteinDescription?.submissionNames?.[0]?.fullName?.value
+        || 'Protein record';
+      const genes = (record.genes || []).map(g => g.geneName?.value).filter(Boolean).slice(0, 3);
+      return {
+        source: 'UniProt REST',
+        title: `${protein}${accession ? ` · ${accession}` : ''}`,
+        url: accession ? `https://www.uniprot.org/uniprotkb/${encodeURIComponent(accession)}/entry` : 'https://www.uniprot.org/',
+        text: [
+          record.organism?.scientificName ? `Organism: ${record.organism.scientificName}` : '',
+          genes.length ? `Gene: ${genes.join(', ')}` : '',
+          `Evidence status: ${/reviewed/i.test(String(record.entryType || '')) ? 'reviewed (Swiss-Prot)' : 'unreviewed (TrEMBL)'}`
+        ].filter(Boolean).join(' · ')
+      };
+    }).filter(item => item.title);
+  }
+
+  async function dataCiteResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(datacite|dataset doi|software doi|research dataset|doi metadata|find doi|doi record|data citation|academic|scholarly|search|find|look up|please|can you|could you)\b/ig, 140);
+    if (!query) return [];
+    const params = new URLSearchParams({ query, 'page[size]': String(Math.min(limit, 5)), sort: '-created' });
+    const data = await fetchJSON(`https://api.datacite.org/dois?${params}`, signal, 18000);
+    return (data?.data || []).map(record => {
+      const a = record.attributes || {};
+      const doi = a.doi || record.id || '';
+      const title = a.titles?.[0]?.title || 'DataCite DOI record';
+      const creators = (a.creators || []).map(c => c.name || c.nameIdentifiers?.[0]?.nameIdentifier).filter(Boolean).slice(0, 3);
+      return {
+        source: 'DataCite Public API', title,
+        url: doi ? `https://doi.org/${doi}` : 'https://datacite.org/',
+        text: [creators.length ? `Creator(s): ${creators.join(', ')}` : '', a.publicationYear ? `Year: ${a.publicationYear}` : '', a.types?.resourceTypeGeneral ? `Type: ${a.types.resourceTypeGeneral}` : '', a.publisher ? `Publisher: ${a.publisher}` : '', a.descriptions?.[0]?.description ? `Description: ${a.descriptions[0].description.slice(0, 550)}` : ''].filter(Boolean).join(' · ')
+      };
+    }).filter(item => item.title);
+  }
+
+  async function huggingFaceResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(hugging ?face|huggingface|hf hub|open[- ]weight models?|llm models?|public ai models?|ai model catalogue|search ai models?|models?|search|find|show|for|on|from|the|please|can you|could you)\b/ig, 110);
+    if (!query) return [];
+    const params = new URLSearchParams({ search: query, limit: String(Math.min(limit, 5)), sort: 'downloads', direction: '-1' });
+    const data = await fetchJSON(`https://huggingface.co/api/models?${params}`, signal, 18000);
+    return (Array.isArray(data) ? data : []).map(model => ({
+      source: 'Hugging Face Hub',
+      title: model.modelId || model.id || 'Public model',
+      url: `https://huggingface.co/${encodeURIComponent(model.modelId || model.id || '')}`,
+      text: [
+        model.pipeline_tag ? `Task: ${model.pipeline_tag}` : '',
+        Number.isFinite(model.downloads) ? `Downloads: ${model.downloads.toLocaleString()}` : '',
+        Number.isFinite(model.likes) ? `Likes: ${model.likes.toLocaleString()}` : '',
+        model.library_name ? `Library: ${model.library_name}` : '',
+        model.gated ? 'Access: gated (may require approval)' : 'Access: public listing'
+      ].filter(Boolean).join(' · ')
+    })).filter(item => item.title !== 'Public model');
+  }
+
+  async function gitLabResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(gitlab|gitlab projects?|gitlab repositories|gitlab repos|projects?|repositories|repos|search|find|look up|please|can you|could you)\b/ig, 100);
+    if (!query) return [];
+    const params = new URLSearchParams({ search: query, simple: 'true', per_page: String(Math.min(limit, 5)), order_by: 'star_count', sort: 'desc' });
+    const data = await fetchJSON(`https://gitlab.com/api/v4/projects?${params}`, signal, 18000);
+    return (Array.isArray(data) ? data : []).map(project => ({
+      source: 'GitLab Projects API',
+      title: project.path_with_namespace || project.name || 'GitLab project',
+      url: project.web_url || 'https://gitlab.com/',
+      text: [project.description || '', Number.isFinite(project.star_count) ? `Stars: ${project.star_count}` : '', project.last_activity_at ? `Last activity: ${project.last_activity_at}` : '', project.license?.name ? `License: ${project.license.name}` : ''].filter(Boolean).join(' · ').slice(0, 650)
+    })).filter(item => item.url);
+  }
+
+  async function locResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(library of congress|loc\.gov|congressional library|us historical photos|us historical maps|historical photographs|historical maps|search|find|look up|please|can you|could you)\b/ig, 130);
+    if (!query) return [];
+    const params = new URLSearchParams({ q: query, fo: 'json', c: String(Math.min(limit, 5)) });
+    const data = await fetchJSON(`https://www.loc.gov/search/?${params}`, signal, 18000);
+    return (data?.results || []).map(item => ({
+      source: 'Library of Congress JSON API',
+      title: item.title || item.original_format?.join(', ') || 'Library of Congress item',
+      url: safeSourceUrl(item.url) || 'https://www.loc.gov/',
+      text: [item.date ? `Date: ${item.date}` : '', item.creator ? `Creator: ${Array.isArray(item.creator) ? item.creator.join(', ') : item.creator}` : '', item.description ? `Description: ${(Array.isArray(item.description) ? item.description.join(' ') : item.description).slice(0, 600)}` : '', item.subject ? `Subjects: ${(Array.isArray(item.subject) ? item.subject.join(', ') : item.subject).slice(0, 250)}` : ''].filter(Boolean).join(' · ')
+    })).filter(item => item.title && item.url);
+  }
+
+  async function metMuseumResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(met museum|metropolitan museum|met collection|met museum artwork|artwork at the met|paintings at the met|artwork|painting|paintings|sculpture|sculptures|collection|search|find|about|please|can you|could you)\b/ig, 100);
+    if (!query) return [];
+    const params = new URLSearchParams({ q: query, hasImages: 'true', limit: String(Math.min(limit, 5)) });
+    const search = await fetchJSON(`https://collectionapi.metmuseum.org/public/collection/v1.1/search?${params}`, signal, 16000);
+    const ids = (search?.objectIDs || []).slice(0, Math.min(limit, 4));
+    if (!ids.length) return [];
+    const settled = await Promise.allSettled(ids.map(id => fetchJSON(
+      `https://collectionapi.metmuseum.org/public/collection/v1/objects/${encodeURIComponent(String(id))}`,
+      signal, 14000
+    )));
+    return settled.filter(result => result.status === 'fulfilled').map(result => {
+      const item = result.value || {};
+      return {
+        source: 'The Met Collection API v1.1',
+        title: item.title || 'Met collection artwork',
+        url: `https://www.metmuseum.org/art/collection/search/${encodeURIComponent(String(item.objectID || ''))}`,
+        text: [item.artistDisplayName ? `Artist: ${item.artistDisplayName}` : '', item.objectDate ? `Date: ${item.objectDate}` : '', item.medium ? `Medium: ${item.medium}` : '', item.culture ? `Culture: ${item.culture}` : '', item.department ? `Department: ${item.department}` : '', item.isPublicDomain ? 'Open Access: public domain' : ''].filter(Boolean).join(' · ').slice(0, 700)
+      };
+    }).filter(item => item.title);
+  }
+
+  const EUROSTAT_COUNTRIES = [
+    ['European Union','EU27_2020'],['EU27','EU27_2020'],['EU','EU27_2020'],['euro area','EA20'],['eurozone','EA20'],
+    ['Germany','DE'],['France','FR'],['Italy','IT'],['Spain','ES'],['Poland','PL'],['Netherlands','NL'],['Sweden','SE'],['Ireland','IE'],['Greece','EL'],['Portugal','PT'],['Belgium','BE'],['Austria','AT'],['Finland','FI'],['Denmark','DK'],['Czechia','CZ'],['Czech Republic','CZ'],['Romania','RO'],['Bulgaria','BG'],['Croatia','HR'],['Hungary','HU'],['Slovakia','SK'],['Slovenia','SI'],['Lithuania','LT'],['Latvia','LV'],['Estonia','EE'],['Luxembourg','LU'],['Cyprus','CY'],['Malta','MT']
+  ];
+
+  async function eurostatResearch(text, signal) {
+    const value = String(text || '');
+    const country = [...EUROSTAT_COUNTRIES].sort((a,b) => b[0].length - a[0].length).find(([name]) => new RegExp(`(^|[^a-z])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`, 'i').test(value));
+    if (!country) return [];
+    const lower = value.toLowerCase();
+    let dataset, filters, label, unitLabel;
+    if (/\b(unemployment|unemployed|jobless)\b/i.test(lower)) {
+      dataset = 'une_rt_a'; filters = { freq:'A', unit:'PC_ACT', age:'Y15-74', sex:'T' }; label = 'Unemployment rate (ages 15–74)'; unitLabel = '% of labour force';
+    } else if (/\b(inflation|hicp|consumer prices)\b/i.test(lower)) {
+      dataset = 'prc_hicp_aind'; filters = { freq:'A', unit:'RCH_A', coicop:'CP00' }; label = 'HICP annual average rate of change'; unitLabel = '%';
+    } else if (/\b(population|inhabitants|people live)\b/i.test(lower)) {
+      dataset = 'demo_pjan'; filters = { freq:'A', sex:'T', age:'TOTAL', unit:'NR' }; label = 'Population on 1 January'; unitLabel = 'persons';
+    } else if (/\b(gdp|gross domestic product|economic output)\b/i.test(lower)) {
+      dataset = 'nama_10_gdp'; filters = { freq:'A', unit:'CP_MEUR', na_item:'B1GQ' }; label = 'GDP at market prices'; unitLabel = 'million euros';
+    } else {
+      return [];
+    }
+    const params = new URLSearchParams({ ...filters, geo: country[1], lang: 'en', lastTimePeriod: '5' });
+    const data = await fetchJSON(`https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/${dataset}?${params}`, signal, 20000);
+    const ids = data?.id || [];
+    const sizes = data?.size || [];
+    const timePosition = ids.indexOf('time');
+    const timeIndex = data?.dimension?.time?.category?.index;
+    if (timePosition < 0 || !Array.isArray(sizes) || !timeIndex) return [];
+    const periods = Object.entries(timeIndex).sort((a,b) => Number(a[1]) - Number(b[1]));
+    const rows = periods.map(([year, position]) => {
+      let offset = 0;
+      for (let i = 0; i < ids.length; i++) offset = offset * Number(sizes[i] || 1) + (i === timePosition ? Number(position) : 0);
+      const raw = data.value?.[offset] ?? data.value?.[String(offset)];
+      return raw === undefined ? null : { year, value: raw };
+    }).filter(Boolean).slice(-5).reverse();
+    if (!rows.length) return [];
+    return [{
+      source: 'Eurostat Statistics API',
+      title: `${label} · ${country[0]}`,
+      url: `https://ec.europa.eu/eurostat/databrowser/view/${dataset}/default/table?lang=en`,
+      text: `${rows.map(row => `${row.year}: ${Number(row.value).toLocaleString(undefined,{maximumFractionDigits:2})} ${unitLabel}`).join(' · ')}. Dataset: ${dataset}. Eurostat observations may be revised.`
+    }];
+  }
+
+  async function spaceflightNewsResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(spaceflight news|space launch news|space mission news|latest space industry news|rocket launch news|space exploration headlines|space news articles|latest|news|headlines|search|find|about|please|can you|could you)\b/ig, 110);
+    const params = new URLSearchParams({ limit: String(Math.min(limit, 5)), ordering: '-published_at' });
+    if (query) params.set('search', query);
+    const data = await fetchJSON(`https://api.spaceflightnewsapi.net/v4/articles/?${params}`, signal, 18000);
+    return (data?.results || []).map(item => ({
+      source: 'Spaceflight News API v4',
+      title: item.title || 'Spaceflight news article',
+      url: safeSourceUrl(item.url) || 'https://www.spaceflightnewsapi.net/',
+      text: [item.news_site ? `Publisher: ${item.news_site}` : '', item.published_at ? `Published: ${item.published_at}` : '', item.summary ? `Summary: ${item.summary.slice(0, 700)}` : ''].filter(Boolean).join(' · ')
+    })).filter(item => item.title && item.url);
+  }
+
+  async function gutendexResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(project gutenberg|gutendex|public[- ]domain books?|free classic novels?|gutenberg ebooks?|books?|novels?|find|search|about|please|can you|could you)\b/ig, 120);
+    if (!query) return [];
+    const params = new URLSearchParams({ search: query, languages: 'en' });
+    const data = await fetchJSON(`https://gutendex.com/books/?${params}`, signal, 18000);
+    return (data?.results || []).slice(0, Math.min(limit, 5)).map(book => {
+      const author = (book.authors || []).map(a => a.name).filter(Boolean).join(', ');
+      const subjects = (book.subjects || []).slice(0, 4).join(', ');
+      return {
+        source: 'Gutendex / Project Gutenberg',
+        title: book.title || 'Public-domain ebook',
+        url: `https://www.gutenberg.org/ebooks/${encodeURIComponent(String(book.id))}`,
+        text: [author ? `Author: ${author}` : '', subjects ? `Subjects: ${subjects}` : '', Number.isFinite(book.download_count) ? `Downloads: ${book.download_count.toLocaleString()}` : '', 'Availability and ebook formats are listed on the linked Gutenberg record.'].filter(Boolean).join(' · ')
+      };
+    });
+  }
+
+  async function duckDuckGoInstantResearch(text, limit, signal) {
+    const query = topicSubject(text, /\b(duckduckgo|duck duck go|instant answer api|instant answer about|quick instant answer for|instant answer)\b/ig, 150);
+    if (!query) return [];
+    const params = new URLSearchParams({ q: query, format: 'json', no_html: '1', skip_disambig: '1' });
+    const data = await fetchJSON(`https://api.duckduckgo.com/?${params}`, signal, 16000);
+    const rows = [];
+    const add = (title, url, body) => {
+      if (rows.length >= Math.min(limit, 5) || !body) return;
+      rows.push({ source: 'DuckDuckGo Instant Answer API', title: String(title || 'Instant answer').slice(0, 180), url: safeSourceUrl(url) || 'https://duckduckgo.com/', text: String(body).replace(/\s+/g, ' ').slice(0, 800) });
+    };
+    if (data.AbstractText) add(data.Heading || query, data.AbstractURL, data.AbstractText);
+    if (data.Answer) add(data.Heading || 'Direct answer', data.AbstractURL, data.Answer);
+    if (data.Definition) add('Definition', data.DefinitionURL, data.Definition);
+    const flatten = items => (items || []).forEach(item => {
+      if (item.Topics) flatten(item.Topics);
+      else if (item.Text) add(item.FirstURL, item.FirstURL, item.Text);
+    });
+    flatten(data.RelatedTopics);
+    return rows;
+  }
+
+  async function issResearch(signal) {
+    const data = await fetchJSON('https://api.wheretheiss.at/v1/satellites/25544', signal, 14000);
+    if (!data || data.latitude == null || data.longitude == null) return [];
+    const updated = data.timestamp ? new Date(Number(data.timestamp) * 1000).toISOString() : 'time not supplied';
+    return [{
+      source: 'Where the ISS at API', title: 'International Space Station · current orbital position',
+      url: 'https://wheretheiss.at/',
+      text: [`Latitude: ${Number(data.latitude).toFixed(4)}°`, `Longitude: ${Number(data.longitude).toFixed(4)}°`, data.altitude != null ? `Altitude: ${Number(data.altitude).toFixed(1)} km` : '', data.velocity != null ? `Velocity: ${Number(data.velocity).toFixed(0)} km/h` : '', data.visibility ? `Visibility: ${data.visibility}` : '', `API timestamp: ${updated}`].filter(Boolean).join(' · ')
+    }];
+  }
+
+  const HOLIDAY_COUNTRIES = [
+    ['India','IN'],['United States','US'],['USA','US'],['United Kingdom','GB'],['UK','GB'],['Canada','CA'],['Australia','AU'],['New Zealand','NZ'],['Germany','DE'],['France','FR'],['Italy','IT'],['Spain','ES'],['Japan','JP'],['Singapore','SG'],['Brazil','BR'],['South Africa','ZA'],['Netherlands','NL'],['Ireland','IE'],['Sweden','SE'],['Norway','NO'],['Denmark','DK'],['Finland','FI'],['Portugal','PT'],['Greece','GR'],['Mexico','MX'],['South Korea','KR'],['China','CN'],['Malaysia','MY'],['Indonesia','ID'],['Thailand','TH'],['Philippines','PH']
+  ];
+
+  async function publicHolidayResearch(text, signal) {
+    const value = String(text || '');
+    const country = [...HOLIDAY_COUNTRIES].sort((a,b) => b[0].length-a[0].length).find(([name]) => new RegExp(`(^|[^a-z])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`, 'i').test(value));
+    if (!country) return [];
+    const yearMatch = value.match(/\b(20\d{2})\b/);
+    const year = yearMatch ? Number(yearMatch[1]) : new Date().getFullYear();
+    if (year < 2000 || year > 2100) return [];
+    const data = await fetchJSON(`https://nagerholidays.com/api/v4/Holidays/${country[1]}/${year}`, signal, 16000);
+    const holidays = (Array.isArray(data) ? data : []).slice(0, 12);
+    if (!holidays.length) return [];
+    return [{
+      source: 'Nager.Date Public Holidays API', title: `${year} public holidays · ${country[0]}`,
+      url: 'https://nagerholidays.com/',
+      text: holidays.map(item => `${item.date}: ${item.localName || item.name}${item.global === false ? ' (regional)' : ''}`).join(' · ')
+    }];
+  }
+
+  async function sunriseSunsetResearch(text, signal) {
+    const match = String(text || '').match(/\b(?:sunrise|sunset|sun rise|sun set|dawn|dusk|civil twilight|solar noon|golden hour)\b.{0,55}?\b(?:in|for|at)\s+([a-z][a-z .,'-]{1,55})/i)
+      || String(text || '').match(/\b(?:in|for|at)\s+([a-z][a-z .,'-]{1,55})\s+(?:sunrise|sunset|sun rise|sun set|dawn|dusk|civil twilight|solar noon|golden hour)\b/i);
+    if (!match) return [];
+    const placeName = (match[1] || '').replace(/\b(today|tomorrow|this week|right now|currently|time)\b/ig, '').trim().replace(/[?.!,]+$/, '');
+    if (!placeName) return [];
+    const geoParams = new URLSearchParams({ name: placeName, count: '1', language: 'en', format: 'json' });
+    const geo = await fetchJSON(`https://geocoding-api.open-meteo.com/v1/search?${geoParams}`, signal, 14000);
+    const place = geo?.results?.[0];
+    if (!place) return [];
+    const params = new URLSearchParams({ lat: String(place.latitude), lng: String(place.longitude), date: 'today' });
+    const data = await fetchJSON(`https://api.sunrise-sunset.org/v2?${params}`, signal, 14000);
+    if (data?.error || (!data?.date && !data?.tzid && !data?.sun_status)) return [];
+    const zone = data.tzid || place.timezone || 'local timezone';
+    const formatTime = value => {
+      if (!value) return 'No sunrise/sunset event today (polar conditions)';
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? String(value) : `${date.toLocaleTimeString('en-IN', { timeZone: data.tzid || place.timezone || 'UTC', hour: '2-digit', minute: '2-digit', hour12: true })} (${zone})`;
+    };
+    return [{
+      source: 'Sunrise-Sunset API + Open-Meteo Geocoding',
+      title: `Solar times today · ${[place.name, place.admin1, place.country].filter(Boolean).join(', ')}`,
+      url: 'https://sunrise-sunset.org/api',
+      text: [data.sunrise ? `Sunrise: ${formatTime(data.sunrise)}` : `Sunrise: ${formatTime(null)}`, data.sunset ? `Sunset: ${formatTime(data.sunset)}` : `Sunset: ${formatTime(null)}`, data.solar_noon ? `Solar noon: ${formatTime(data.solar_noon)}` : '', data.civil_twilight_begin ? `Civil dawn: ${formatTime(data.civil_twilight_begin)}` : '', data.civil_twilight_end ? `Civil dusk: ${formatTime(data.civil_twilight_end)}` : '', data.golden_hour?.morning?.begin ? `Morning golden hour: ${formatTime(data.golden_hour.morning.begin)}–${formatTime(data.golden_hour.morning.end)}` : '', data.golden_hour?.evening?.begin ? `Evening golden hour: ${formatTime(data.golden_hour.evening.begin)}–${formatTime(data.golden_hour.evening.end)}` : '', `Timezone: ${zone}`].filter(Boolean).join(' · ')
+    }];
+  }
+
   async function research(text, depth, signal) {
     const query = cleanSearchQuery(text);
     const limit = depth === 'low' ? 2 : depth === 'medium' ? 4 : 6;
@@ -5986,6 +6433,32 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
         run: () => federalRegisterResearch(text, limit, signal)
       });
     }
+
+    // New science, scholarly and specialist reference sources.
+    if (isPubMedQuery(text)) tasks.push({ name: 'PubMed E-utilities', run: () => pubMedResearch(text, limit, signal) });
+    if (isPubChemQuery(text)) tasks.push({ name: 'PubChem PUG REST', run: () => pubChemResearch(text, signal) });
+    if (isUniProtQuery(text)) tasks.push({ name: 'UniProt REST', run: () => uniProtResearch(text, limit, signal) });
+    if (isDataCiteQuery(text) || (isAcademicQuery(text) && /\b(dataset|software|doi|data citation)\b/i.test(text))) tasks.push({ name: 'DataCite Public API', run: () => dataCiteResearch(text, limit, signal) });
+
+    // Developer and AI ecosystem catalogues.
+    if (isHuggingFaceQuery(text)) tasks.push({ name: 'Hugging Face Hub', run: () => huggingFaceResearch(text, limit, signal) });
+    if (isGitLabQuery(text)) tasks.push({ name: 'GitLab Projects API', run: () => gitLabResearch(text, limit, signal) });
+
+    // Humanities, art and public cultural collections.
+    if (isLocQuery(text)) tasks.push({ name: 'Library of Congress', run: () => locResearch(text, limit, signal) });
+    if (isMetMuseumQuery(text)) tasks.push({ name: 'The Met Collection', run: () => metMuseumResearch(text, limit, signal) });
+    if (isGutenbergQuery(text)) tasks.push({ name: 'Gutendex / Project Gutenberg', run: () => gutendexResearch(text, limit, signal) });
+
+    // Official European statistics and current spaceflight data.
+    if (isEurostatQuery(text)) tasks.push({ name: 'Eurostat Statistics', run: () => eurostatResearch(text, signal) });
+    if (isSpaceflightNewsQuery(text)) tasks.push({ name: 'Spaceflight News', run: () => spaceflightNewsResearch(text, limit, signal) });
+
+    // Live data and narrow utility lookups.
+    if (isDuckDuckGoInstantQuery(text)) tasks.push({ name: 'DuckDuckGo Instant Answers', run: () => duckDuckGoInstantResearch(text, limit, signal) });
+    if (isISSQuery(text)) tasks.push({ name: 'Where the ISS at', run: () => issResearch(signal) });
+    if (isPublicHolidayQuery(text)) tasks.push({ name: 'Nager.Date Public Holidays', run: () => publicHolidayResearch(text, signal) });
+    if (isSunriseSunsetQuery(text)) tasks.push({ name: 'Sunrise-Sunset', run: () => sunriseSunsetResearch(text, signal) });
+
     if (isWeatherQuery(text)) tasks.push({ name: 'Open-Meteo', run: () => weatherResearch(text, signal) });
     if (isCurrencyQuery(text)) tasks.push({ name: 'Frankfurter', run: () => currencyResearch(text, signal) });
     if (isDictionaryQuery(text)) tasks.push({ name: 'Free Dictionary API', run: () => dictionaryResearch(text, signal) });
@@ -6049,7 +6522,7 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
 
     const maxProviders = scpQuery
       ? (depth === 'low' ? 4 : depth === 'medium' ? 7 : 11)
-      : (depth === 'low' ? 3 : depth === 'medium' ? 6 : 9);
+      : (depth === 'low' ? 4 : depth === 'medium' ? 8 : 12);
 
     const selected = tasks.slice(0, maxProviders);
     setWorkingForActiveChat(`Searching ${selected.map(task => task.name).join(', ')}…`);
@@ -6515,7 +6988,7 @@ if (navigationTarget) window.setTimeout(renderConversation, 0);
   renderConversation();
   updateProviderLabels();
   console.info(
-    'NEXORA connector v7 ready. AI: Gemini 3.1 Flash-Lite Free Tier, OpenRouter Free Models, Particle-1 Free, Flint Free and anonymous AI Horde. Research: GDELT and World Bank added. Paid model routes disabled.'
+    'NEXORA connector v8 ready. AI: existing free-only providers unchanged. Research: 15 additional public no-key integrations added; topic-routed, cached and rate-aware. Paid model routes disabled.'
   );
 
 })(); // Close and execute the NEXORA connector
