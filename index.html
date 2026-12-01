@@ -1992,7 +1992,15 @@ try {
   let localEngine = null;
   let localEnginePromise = null;
   const LOCAL_MODEL_ID = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
-  const DEPTH_LIMITS = { low: 4, medium: 8, high: 12 };
+  depthWrap.innerHTML = `
+  <span>Search depth</span>
+  <select id="nexoraDepth" aria-label="Research depth">
+    <option value="low">Low · 3 APIs</option>
+    <option value="medium">Medium · 8 APIs</option>
+    <option value="high">High · 15 APIs</option>
+    <option value="max">MAX · 25 APIs</option>
+  </select>
+`;
   const cache = new Map();
   const textCache = new Map();
 
@@ -6478,7 +6486,7 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
        run: () => arxivResearch(text, limit, signal)
      });
       if (depth !== 'low') tasks.push({ name: 'Europe PMC', run: () => europePmcResearch(query, limit, signal) });
-      if (depth === 'high') tasks.push({ name: 'Crossref', run: () => crossrefResearch(query, limit, signal) });
+      if (depth === 'high' || depth === 'max') tasks.push({ name: 'Crossref', run: () => crossrefResearch(query, limit, signal) });
     }
     if (isTechnologyQuery(text)) {
       if (depth !== 'low') {
@@ -6498,6 +6506,7 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
       if (isPyPIQuery(text)) tasks.push({ name: 'PyPI', run: () => pypiResearch(text, signal) });
       if (
   depth === 'high' ||
+depth === 'max' ||
   /\b(github|repo|repository|repositories)\b/i.test(text)
 ) {
   tasks.push({
@@ -6520,11 +6529,19 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
       });
     }
 
-    const maxProviders = scpQuery
-      ? (depth === 'low' ? 4 : depth === 'medium' ? 7 : 11)
-      : (depth === 'low' ? 4 : depth === 'medium' ? 8 : 12);
+const maxProvidersByDepth = {
+  low: 3,
+  medium: 8,
+  high: 15,
+  max: MAX_RESEARCH_APIS
+};
 
-    const selected = tasks.slice(0, maxProviders);
+const maxProviders = Math.min(
+  MAX_RESEARCH_APIS,
+  maxProvidersByDepth[depth] || 8
+);
+
+const selected = tasks.slice(0, maxProviders);
     setWorkingForActiveChat(`Searching ${selected.map(task => task.name).join(', ')}…`);
 const settled = await Promise.allSettled(
   selected.map(task =>
