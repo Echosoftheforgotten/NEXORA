@@ -3102,14 +3102,52 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
-    const response = await fetch(cfg.url, {
-      method: 'POST',
-      signal,
-      headers,
-      body: JSON.stringify(payload)
-    });
+    let data;
+    const retryLimit = provider === 'aihorde' ? 2 : 0;
 
-    const data = await readJsonResponse(response, cfg.label);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await fetch(cfg.url, {
+          method: 'POST',
+          signal,
+          headers,
+          body: JSON.stringify(payload)
+        });
+
+        data = await readJsonResponse(response, cfg.label);
+        break;
+
+      } catch (error) {
+        const message = String(error?.message || error);
+
+        const retryable =
+          /HTTP 5\d\d|\b502\b|\b503\b|\b504\b|bad gateway|gateway timeout|worker.*fault|failed to fetch|networkerror|network request failed/i.test(message);
+
+        if (
+          provider !== 'aihorde' ||
+          !retryable ||
+          attempt >= retryLimit ||
+          signal.aborted
+        ) {
+          throw error;
+        }
+
+        const retryNumber = attempt + 1;
+
+        setWorkingForActiveChat(
+          `AI Horde worker failed · retrying ${retryNumber}/${retryLimit}…`
+        );
+
+        await new Promise(resolve =>
+          setTimeout(resolve, 900 * retryNumber)
+        );
+
+        if (signal.aborted) {
+          throw new DOMException('Request stopped', 'AbortError');
+        }
+      }
+    }
+
     const choice = data?.choices?.[0];
 
     const rawAnswer = choice?.message?.content;
@@ -6320,6 +6358,16 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
       text: [data.sunrise ? `Sunrise: ${formatTime(data.sunrise)}` : `Sunrise: ${formatTime(null)}`, data.sunset ? `Sunset: ${formatTime(data.sunset)}` : `Sunset: ${formatTime(null)}`, data.solar_noon ? `Solar noon: ${formatTime(data.solar_noon)}` : '', data.civil_twilight_begin ? `Civil dawn: ${formatTime(data.civil_twilight_begin)}` : '', data.civil_twilight_end ? `Civil dusk: ${formatTime(data.civil_twilight_end)}` : '', data.golden_hour?.morning?.begin ? `Morning golden hour: ${formatTime(data.golden_hour.morning.begin)}–${formatTime(data.golden_hour.morning.end)}` : '', data.golden_hour?.evening?.begin ? `Evening golden hour: ${formatTime(data.golden_hour.evening.begin)}–${formatTime(data.golden_hour.evening.end)}` : '', `Timezone: ${zone}`].filter(Boolean).join(' · ')
     }];
   }
+
+  // Research limits for each search depth.
+  const MAX_RESEARCH_APIS = 25;
+
+  const DEPTH_LIMITS = Object.freeze({
+    low: 3,
+    medium: 8,
+    high: 15,
+    max: MAX_RESEARCH_APIS
+  });
 
   async function research(text, depth, signal) {
     const query = cleanSearchQuery(text);
