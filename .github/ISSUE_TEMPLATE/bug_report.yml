@@ -1,0 +1,62 @@
+name: Bug report
+description: Report a reproducible problem in NEXORA.
+title: "[Bug]: "
+labels:
+  - bug
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug!
+        Never include API keys, passwords, or private information.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the problem clearly.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open NEXORA
+        2. Navigate to...
+        3. Click...
+        4. Observe...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: NEXORA version
+
+  - type: input
+    id: environment
+    attributes:
+      label: Browser and operating system
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages or screenshots
+      description: Redact credentials and private information.
