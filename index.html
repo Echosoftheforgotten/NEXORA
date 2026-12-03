@@ -1947,7 +1947,7 @@ try {
 <script>
 
 /*
-  NEXORA — unified local AI + public research connector (v9)
+  NEXORA — unified local AI + public research connector (v10)
   INSTALL: keep the original app script, remove every older AI connector block, then paste this
   entire <script> block immediately before </body>, after the original UI script.
 
@@ -2948,14 +2948,34 @@ function updateProviderLabels() {
   }
 
   async function readJsonResponse(response, label) {
-    const data = await response.json().catch(() => ({}));
+    const raw = await response.text().catch(() => '');
+    let data = {};
+
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      data = { message: raw.slice(0, 500) };
+    }
+
     if (!response.ok) {
       const errorCode = data?.error?.code || data?.code || '';
-const errorMessage = data?.error?.message || data?.message || '';
-const detail = [errorCode, errorMessage].filter(Boolean).join(': ')
-  || `${label} returned HTTP ${response.status}`;
-      throw new Error(`${detail} (HTTP ${response.status})`);
+      const errorMessage =
+        data?.error?.message ||
+        data?.message ||
+        data?.detail ||
+        '';
+      const retryAfter = response.headers?.get?.('Retry-After');
+      const detail = [errorCode, errorMessage].filter(Boolean).join(': ')
+        || `${label} returned HTTP ${response.status}`;
+      const error = new Error(
+        `${detail} (HTTP ${response.status})` +
+        (retryAfter ? ` · Retry-After: ${retryAfter}s` : '')
+      );
+      error.status = response.status;
+      error.shouldRetry = response.headers?.get?.('x-should-retry') !== 'false';
+      throw error;
     }
+
     return data;
   }
 
@@ -3063,8 +3083,8 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
         );
       }
 
-      askOpenAICompatible.hordeModelPool = onlineModels
-        .slice(0, 25)
+      askOpenAICompatible.hordeModelCards = onlineModels.slice(0, 25);
+      askOpenAICompatible.hordeModelPool = askOpenAICompatible.hordeModelCards
         .map(model => model.id);
 
       modelId = askOpenAICompatible.hordeModelPool[0];
@@ -3090,10 +3110,13 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
 
   // Larger output budgets for dedicated coding models.
   // AI Horde has a variable free allowance, so it has a fallback.
+  // Anonymous Horde requests have the smallest guaranteed free output
+  // allowance. Registered keys may be given a larger budget, then compacted
+  // automatically if the Horde refuses it for kudos/context reasons.
   const initialMaxTokens =
-    provider === 'aihorde' ? 4096 :
-    isDedicatedCodingModel ? 16384 :
-    4096;
+    provider === 'aihorde'
+      ? (String(apiKey || '').trim() ? 1024 : 512)
+      : isDedicatedCodingModel ? 16384 : 4096;
 
   const maxContinuations =
     provider === 'aihorde' ? 5 :
@@ -3120,18 +3143,151 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       !/<\/html\s*>/i.test(text);
   }
 
+  // Conservative client-side estimate. AI Horde performs its own tokenizer
+  // check, so the safety margin below intentionally leaves room for variance.
+  function estimatePromptTokens(requestMessages) {
+    const chars = requestMessages.reduce(
+      (total, message) => total + String(message.content || '').length,
+      0
+    );
+    return Math.ceil(chars / 3) + requestMessages.length * 8;
+  }
+
+  function clipTextPreservingEdges(value, maxChars) {
+    const text = String(value || '');
+    if (text.length <= maxChars) return text;
+    const safeMax = Math.max(500, maxChars);
+    const head = Math.floor(safeMax * 0.72);
+    const tail = Math.max(120, safeMax - head);
+    return text.slice(0, head) +
+      '\n[...middle of this context omitted to fit the model window...]\n' +
+      text.slice(-tail);
+  }
+
+  function fitHordeMessages(requestMessages, tokenBudget) {
+    let fitted = requestMessages.map(message => ({ ...message }));
+    let lastUserIndex = -1;
+
+    for (let i = fitted.length - 1; i >= 0; i--) {
+      if (fitted[i].role === 'user') {
+        lastUserIndex = i;
+        break;
+      }
+    }
+
+    // Remove the oldest conversational turns first; always preserve system
+    // instructions and the current user request where possible.
+    while (estimatePromptTokens(fitted) > tokenBudget) {
+      let removeIndex = fitted.findIndex((message, index) =>
+        index !== lastUserIndex &&
+        message.role !== 'system' &&
+        message.role !== 'developer'
+      );
+
+      if (removeIndex < 0) break;
+      fitted.splice(removeIndex, 1);
+      if (removeIndex < lastUserIndex) lastUserIndex--;
+    }
+
+    if (estimatePromptTokens(fitted) > tokenBudget && lastUserIndex >= 0) {
+      const otherMessages = fitted.filter((message, index) => index !== lastUserIndex);
+      const room = Math.max(
+        500,
+        (tokenBudget - estimatePromptTokens(otherMessages) - 32) * 3
+      );
+      fitted[lastUserIndex].content = clipTextPreservingEdges(
+        fitted[lastUserIndex].content,
+        room
+      );
+    }
+
+    // If the system prompt itself is exceptionally large, trim it only after
+    // old turns and the current request have been handled.
+    while (estimatePromptTokens(fitted) > tokenBudget) {
+      const systemIndex = fitted.findIndex(message =>
+        message.role === 'system' || message.role === 'developer'
+      );
+      if (systemIndex < 0) break;
+      const current = String(fitted[systemIndex].content || '');
+      if (current.length <= 700) break;
+      fitted[systemIndex].content = clipTextPreservingEdges(
+        current,
+        Math.max(700, Math.floor(current.length * 0.75))
+      );
+    }
+
+    return fitted;
+  }
+
+  function getHordeRequestBudget(requestMessages, requestedMaxTokens, compact = false) {
+    const modelCard = (askOpenAICompatible.hordeModelCards || [])
+      .find(model => model.id === cfg.model);
+    const contextLimit = Math.max(
+      1024,
+      Number(modelCard?.context_length) || 8192
+    );
+    const modelOutputLimit = Number(
+      modelCard?.top_provider?.max_completion_tokens ||
+      modelCard?.max_completion_tokens ||
+      4096
+    );
+    const isAnonymous = !String(apiKey || '').trim();
+
+    const outputCeiling = compact
+      ? (isAnonymous ? 256 : 512)
+      : (isAnonymous ? 512 : 1024);
+    const outputTokens = Math.max(16, Math.min(
+      Number(requestedMaxTokens) || 512,
+      outputCeiling,
+      modelOutputLimit,
+      contextLimit - 256
+    ));
+
+    const promptCeiling = compact
+      ? 1900
+      : isAnonymous ? 3800 : Math.floor(contextLimit * 0.72);
+    const promptTokens = Math.max(256, Math.min(
+      promptCeiling,
+      contextLimit - outputTokens - 384
+    ));
+
+    return {
+      modelCard,
+      messages: fitHordeMessages(requestMessages, promptTokens),
+      maxTokens: outputTokens,
+      estimatedPromptTokens: estimatePromptTokens(
+        fitHordeMessages(requestMessages, promptTokens)
+      ),
+      contextLimit
+    };
+  }
+
   // Send one completion request.
-  async function sendCompletion(requestMessages, maxTokens) {
+  async function sendCompletion(requestMessages, maxTokens, compact = false) {
     const headers = {
       'Content-Type': 'application/json',
-      'Accept': 'application/json'
+      'Accept': 'application/json',
+      'X-Title': 'NEXORA'
     };
+
+    let finalMessages = requestMessages;
+    let finalMaxTokens = maxTokens;
+
+    if (provider === 'aihorde') {
+      const budget = getHordeRequestBudget(requestMessages, maxTokens, compact);
+      finalMessages = budget.messages;
+      finalMaxTokens = budget.maxTokens;
+      console.info(
+        `NEXORA AI Horde budget · model context ${budget.contextLimit}, ` +
+        `estimated prompt ${budget.estimatedPromptTokens}, output ${finalMaxTokens}`
+      );
+    }
 
     const payload = {
       model: cfg.model,
-      messages: requestMessages,
+      messages: finalMessages,
       stream: false,
-      max_tokens: maxTokens,
+      max_tokens: finalMaxTokens,
       temperature:
         provider === 'aihorde' ? 0.35 :
         isDedicatedCodingModel ? 0.2 :
@@ -3155,6 +3311,9 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     const retryLimit = provider === 'aihorde' ? 3 : 0;
 
     for (let attempt = 0; ; attempt++) {
+      // Keep the outgoing payload synchronized when AI Horde rotates workers.
+      payload.model = cfg.model;
+
       try {
         const response = await fetch(cfg.url, {
           method: 'POST',
@@ -3186,6 +3345,7 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
 
         const retryable =
           provider === 'aihorde' &&
+          error?.shouldRetry !== false &&
           /ChatRequestFaulted|ChatWorkerFault|HTTP 5\d\d|\b502\b|\b503\b|\b504\b|bad gateway|gateway timeout|returned no choices|empty response/i.test(message);
 
         if (
@@ -3200,11 +3360,14 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
           (askOpenAICompatible.hordeModelPool || [])
             .find(id => !triedModels.has(id));
 
-        if (nextModel) {
-          cfg.model = nextModel;
-          triedModels.add(nextModel);
-          askOpenAICompatible.hordeModelId = nextModel;
+        // Never repeat the same Horde model if there is no alternate worker.
+        if (!nextModel) {
+          throw error;
         }
+
+        cfg.model = nextModel;
+        triedModels.add(nextModel);
+        askOpenAICompatible.hordeModelId = nextModel;
 
         setWorkingForActiveChat(
           `AI Horde worker failed · retrying ${attempt + 1}/${retryLimit}…`
@@ -3243,19 +3406,23 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
   // Respect AI Horde's variable anonymous free allowance.
   async function sendWithFreeFallback(requestMessages, maxTokens) {
     try {
-      return await sendCompletion(requestMessages, maxTokens);
+      return await sendCompletion(requestMessages, maxTokens, false);
     } catch (error) {
       const message = String(error?.message || error);
 
-      const freeAllowanceError =
-        /KudosUpfront|insufficient kudos|free output allowance/i.test(message);
+      const compactRetryable =
+        /KudosUpfront|insufficient kudos|free output allowance|PromptExceedsContext|prompt exceeds|context length|no_worker_supports_limit|max_kudos_exceeded/i.test(message);
 
-      if (provider === 'aihorde' && maxTokens > 512 && freeAllowanceError) {
+      if (provider === 'aihorde' && compactRetryable) {
         setWorkingForActiveChat(
-          'AI Horde is busy · retrying with its 512-token free limit…'
+          'AI Horde limit reached · retrying with a shorter context and smaller output…'
         );
 
-        return sendCompletion(requestMessages, 512);
+        return sendCompletion(
+          requestMessages,
+          Math.min(Number(maxTokens) || 512, 512),
+          true
+        );
       }
 
       throw error;
@@ -3341,7 +3508,7 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       const nextResult = await sendWithFreeFallback(
         continuationMessages,
         provider === 'aihorde'
-          ? 4096
+          ? (String(apiKey || '').trim() ? 1024 : 512)
           : isDedicatedCodingModel ? 16384 : 4096
       );
 
@@ -3395,6 +3562,10 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     const raw = String(error?.message || error || 'Unknown AI provider error');
     const lower = raw.toLowerCase();
     if (/402|payment required|insufficient_funds|insufficient balance|no credits/.test(lower)) return `A provider rejected the request with a payment/credit error: ${raw.slice(0, 220)}. Check that provider's free-tier account or use another free provider.`;
+    if (/KudosUpfront|insufficient kudos|free output allowance|max_kudos_exceeded/.test(raw)) return `AI Horde refused this request because its current free input/output allowance is too small: ${raw.slice(0, 220)}. NEXORA has already tried a smaller prompt/output budget.`;
+    if (/TimeoutIP|ip.*timeout/.test(raw)) return `AI Horde temporarily refused requests from this network address: ${raw.slice(0, 220)}. This is a service-side cooldown, not a prompt or JavaScript error.`;
+    if (/NoEligibleWorker|no_eligible_worker|no online chat workers/i.test(raw)) return `AI Horde has no currently eligible online worker for this request: ${raw.slice(0, 220)}. Try again later or select another configured free provider.`;
+    if (/PromptExceedsContext|no_worker_supports_limit|context length/i.test(raw)) return `The AI Horde model's context window was exceeded: ${raw.slice(0, 220)}. NEXORA now trims old conversation context and calculates the output budget dynamically.`;
     if (/429|rate.?limit|too many requests|resource_exhausted|quota/.test(lower)) return `A provider's free quota or rate limit was reached: ${raw.slice(0, 220)}. Automatic mode will try another configured provider; otherwise wait for the limit to reset.`;
     if (/401|403|api.?key|unauthorized|permission/.test(lower)) return `A provider rejected its API key or permissions: ${raw.slice(0, 220)}. Check the key in AI setup.`;
     if (/failed to fetch|networkerror|load failed|network request failed|cors/.test(lower)) return 'The browser could not read the AI provider response. This may be a network or CORS restriction. Puter was removed, but some providers still reject file:// pages; open the HTML from http://localhost if this continues.';
@@ -3670,6 +3841,49 @@ When modifying existing applications, prefer exact FIND THIS and REPLACE WITH TH
     };
   }
 
+  function buildResearchGetAttempts(url, timeoutMs = 13000) {
+    const relays = [
+      {
+        url: `https://proxy.cors.dev/${url}`,
+        name: 'cors.dev proxy',
+        timeout: Math.min(18000, Math.max(12000, timeoutMs)),
+        isProxy: true
+      },
+      {
+        url: `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+        name: 'AllOrigins proxy',
+        timeout: 18000,
+        isProxy: true
+      }
+    ];
+
+    let host = '';
+    try { host = new URL(url).hostname.toLowerCase(); } catch (_) {}
+
+    // These endpoints failed browser CORS checks in the file:// session.
+    // Use public GET relays rather than issuing a request known to be blocked.
+    const knownNoCorsOnFile = new Set([
+      'export.arxiv.org',
+      'api.scpos.site',
+      'scpper.com',
+      'www.ebi.ac.uk'
+    ]);
+
+    if (location.protocol === 'file:' && knownNoCorsOnFile.has(host)) {
+      return relays;
+    }
+
+    return [
+      {
+        url,
+        name: 'Direct API',
+        timeout: Math.min(timeoutMs, 5500),
+        isProxy: false
+      },
+      ...relays
+    ];
+  }
+
   async function fetchJSON(url, parentSignal, timeoutMs = 13000) {
     const cached = cache.get(url);
 
@@ -3677,18 +3891,7 @@ When modifying existing applications, prefer exact FIND THIS and REPLACE WITH TH
       return cached.value;
     }
 
-    const attempts = [
-      {
-        url,
-        name: 'Direct API',
-        timeout: Math.min(timeoutMs, 7000)
-      },
-      {
-        url: `https://proxy.cors.dev/${url}`,
-        name: 'Free CORS proxy',
-        timeout: 28000
-      }
-    ];
+    const attempts = buildResearchGetAttempts(url, timeoutMs);
 
     const failures = [];
 
@@ -3739,9 +3942,11 @@ const reason = String(error?.message || error);
 
 failures.push(`${attempt.name}: ${reason.slice(0, 180)}`);
 
-// A readable HTTP error came from the upstream service.
-// Trying the same request through the proxy will not fix it.
-if (/^HTTP\s+\d{3}\b/.test(reason)) {
+// A definitive direct 4xx is an upstream rejection. CORS and transient
+// 5xx/proxy failures continue to the next public relay.
+const httpMatch = reason.match(/^HTTP\s+(\d{3})\b/);
+const status = httpMatch ? Number(httpMatch[1]) : 0;
+if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && status !== 429) {
   break;
 }
       } finally {
@@ -3805,18 +4010,7 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
       return cached.value;
     }
 
-    const attempts = [
-      {
-        url,
-        name: 'Direct API',
-        timeout: Math.min(timeoutMs, 7000)
-      },
-      {
-        url: `https://proxy.cors.dev/${url}`,
-        name: 'Free CORS proxy',
-        timeout: 28000
-      }
-    ];
+    const attempts = buildResearchGetAttempts(url, timeoutMs);
 
     const failures = [];
 
@@ -3860,7 +4054,9 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
           `${attempt.name}: ${reason.slice(0, 180)}`
         );
 
-        if (/^HTTP\s+\d{3}\b/.test(reason)) {
+        const httpMatch = reason.match(/^HTTP\s+(\d{3})\b/);
+        const status = httpMatch ? Number(httpMatch[1]) : 0;
+        if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && status !== 429) {
           break;
         }
 
@@ -3917,6 +4113,50 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
 
   function cleanSearchQuery(text) {
     return String(text || '').trim().replace(/\s+/g, ' ').slice(0, 220);
+  }
+
+  // Turn a conversational request or pasted dossier into a short search query.
+  // Research APIs receive core concepts, not whole generated documents.
+  function extractResearchQuery(text, maxTerms = 10) {
+    const source = String(text || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/https?:\/\/\S+/gi, ' ')
+      .replace(/^\s{0,3}#{1,6}\s*/gm, ' ')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\bSCP[-\s]*XXXX\b/gi, ' ')
+      .replace(/\b(?:document classification|security clearance|facility|department|document id|subject|interviewer|date)\s*:\s*[^\n]*/gi, ' ')
+      .replace(/[|*_>#`~]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 2200);
+
+    const stopWords = new Set([
+      'a','an','the','and','or','but','if','then','else','of','in','on','at','to','from','for','with','by','as','into','onto','within','about','over','under',
+      'what','which','who','whom','whose','when','where','why','how','is','are','was','were','be','being','been','do','does','did','have','has','had',
+      'can','could','would','should','will','may','might','must','please','you','your','yours','me','my','we','our','they','their','them','it','its',
+      'this','that','these','those','there','here','also','just','very','more','most','some','any','all','each','both','such','than','too','not',
+      'help','tell','show','find','search','look','up','explain','describe','write','draft','create','generate','make','build','simulate','imagine',
+      'analyze','analyse','review','summarize','summary','give','provide','produce','compose','develop','need','want',
+      'document','classified','dossier','report','recommendation','recommendations','analysis','test','testing','log','simulation',
+      'crazy','graphic','staff','guarded','safe','watching','watch','administer','administrator','much','really'
+    ]);
+
+    const tokens = source.match(/[a-z0-9]+(?:[’'][a-z]+)?(?:[.+-][a-z0-9]+)*/gi) || [];
+    const unique = [];
+    const seen = new Set();
+
+    for (let token of tokens) {
+      token = token.replace(/[’']s$/i, '').replace(/^[.+-]+|[.+-]+$/g, '');
+      const lower = token.toLowerCase();
+      if (!token || stopWords.has(lower) || seen.has(lower)) continue;
+      if (token.length < 3 && !/^(ai|ui|ux|llm|gpt|f1|us|eu|uk|scp)$/i.test(token)) continue;
+      seen.add(lower);
+      unique.push(token);
+      if (unique.length >= maxTerms) break;
+    }
+
+    return unique.join(' ').slice(0, 140);
   }
 
   function isTechnologyQuery(text) {
@@ -4052,11 +4292,13 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
   function cleanSCPQuery(text) {
     const numbers = extractSCPNumbers(text);
     if (numbers.length) return `SCP-${numbers[0].padStart(3, '0')}`;
-    return cleanSearchQuery(text)
-      .replace(/\b(please|could you|can you|tell me about|explain|describe|what is|what are|who is|find|search|look up|research|the|scp|foundation|wiki)\b/gi, ' ')
+
+    // For non-number lookups, retain only a few subject terms.
+    return extractResearchQuery(text, 7)
+      .replace(/\b(?:scp|foundation|wiki|site)\b/gi, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 160);
+      .slice(0, 90);
   }
 
   function isClinicalTrialsQuery(text) {
@@ -4376,27 +4618,24 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
 
   // arXiv: scientific paper metadata and abstracts.
   async function arxivResearch(text, limit, signal) {
-    const cleaned = String(text || '')
-      .replace(/^\s*(?:please\s+)?(?:(?:can|could)\s+you\s+)?(?:find|search(?: for)?|show me|look up)\s+/i, '')
-      .replace(/\b(?:arxiv|research|academic|scientific|paper|papers|latest|recent|about|on|for|please|show|find|search|me|the)\b/ig, ' ')
+    // Search only the extracted topic. Possessives such as "Earth's" are
+    // normalized to "Earth", never split into "Earth" plus a stray "s".
+    const cleaned = extractResearchQuery(text, 8)
+      .replace(/[’']s\b/gi, '')
       .replace(/\s+/g, ' ')
       .trim();
 
-    const stopWords = new Set([
-      'and', 'the', 'for', 'with', 'from', 'into',
-      'about', 'what', 'does', 'how', 'in', 'of',
-      'to', 'a', 'an', 'is', 'by', 'using'
-    ]);
-
-    const terms = (cleaned.match(/[a-z0-9][a-z0-9.+-]*/ig) || [])
-      .filter(term => !stopWords.has(term.toLowerCase()))
-      .slice(0, 6);
+    const terms = (cleaned.match(/[a-z0-9]+(?:[.+-][a-z0-9]+)*/ig) || [])
+      .filter(term => term.length >= 2)
+      .slice(0, 5);
 
     if (!terms.length) return [];
 
-    const searchQuery = terms
-      .map(term => `all:${term}`)
-      .join(' AND ');
+    // Require the first core concept, but allow other topic words to match
+    // optionally. This avoids the old six-term AND query returning no papers.
+    const searchQuery = terms.length === 1
+      ? `all:${terms[0]}`
+      : `all:${terms[0]} AND (${terms.slice(1).map(term => `all:${term}`).join(' OR ')})`;
 
     const params = new URLSearchParams({
       search_query: searchQuery,
@@ -7274,10 +7513,27 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
   }
 
   async function research(text, depth, signal) {
-    const query = cleanSearchQuery(text);
+    const query = extractResearchQuery(text);
     const limit = depth === 'low' ? 2 : depth === 'medium' ? 4 : 6;
     const tasks = [];
-    const scpQuery = isSCPQuery(text);
+    const hasSCPNumber = extractSCPNumbers(text).length > 0;
+    const isPlaceholderSCP = /\bSCP[-\s]*XXXX\b/i.test(String(text || ''));
+    const explicitSCPLookup = /\b(wiki|canon|lore|article|database|object class|containment class|group of interest|what is|information on|information about)\b/i.test(String(text || ''));
+    const scpQuery = hasSCPNumber || (isSCPQuery(text) && explicitSCPLookup && !isPlaceholderSCP);
+
+    const explicitResearchIntent =
+      /\b(research|search|look up|find sources?|sources?|references?|citations?|fact-check|verify|latest|current|statistics|academic papers?|studies)\b/i.test(String(text || ''));
+
+    const isCreativeGenerationRequest =
+      /\b(generate|create|write|draft|compose|simulate|continue|roleplay|imagine|invent|fictional|story|scene|script|test log|experiment log)\b/i.test(String(text || '')) &&
+      !explicitResearchIntent;
+
+    const wantsBroadReferenceSearch =
+      !isCreativeGenerationRequest &&
+      (
+        explicitResearchIntent ||
+        /^\s*(?:what is|what are|who is|who are|where is|where are|when did|why does|how does|define|explain|describe|compare)\b/i.test(String(text || ''))
+      );
 
     const htmlCodingQuery = isHtmlCodingRequest(text);
 
@@ -7448,7 +7704,7 @@ if (/^HTTP\s+\d{3}\b/.test(reason)) {
 
      tasks.push({
        name: 'arXiv',
-       run: () => arxivResearch(text, limit, signal)
+       run: () => arxivResearch(query, limit, signal)
      });
       if (depth !== 'low') tasks.push({ name: 'Europe PMC', run: () => europePmcResearch(query, limit, signal) });
       if (depth === 'high' || depth === 'max') tasks.push({ name: 'Crossref', run: () => crossrefResearch(query, limit, signal) });
@@ -7485,7 +7741,9 @@ depth === 'max' ||
     // New no-key public sources: each is only queued for matching subject matter.
     tasks.push(...makeExtraResearchTasks(text, query, limit, signal));
 
-    if (!htmlCodingQuery && !debugQuery) {
+    // General reference searches are useful for factual/research requests,
+    // but should not run against creative writing prompts or pasted dossiers.
+    if (!htmlCodingQuery && !debugQuery && wantsBroadReferenceSearch && query.length >= 3) {
       tasks.push({
         name: 'Wikipedia',
         run: () => wikiResearch(query, limit, signal)
@@ -7968,7 +8226,7 @@ if (navigationTarget) window.setTimeout(renderConversation, 0);
   renderConversation();
   updateProviderLabels();
   console.info(
-    'NEXORA connector v9 ready. AI providers unchanged. Research: 50 additional public no-key APIs added; topic-routed, cached and concurrency-limited. No paid research APIs added.'
+    'NEXORA connector v10 ready. AI providers unchanged. Research: 50 additional public no-key APIs with topic routing, concise queries, caching, CORS relay fallback and concurrency limits. No paid research APIs added.'
   );
 
 })(); // Close and execute the NEXORA connector
