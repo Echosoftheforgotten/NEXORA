@@ -1254,7 +1254,7 @@
             }
         </style>
     <script>
-/* NEXORA V13 — IndexedDB workspace + long-term memory storage.
+/* NEXORA V14 — IndexedDB workspace + long-term memory storage.
    Local-only storage. Browser quota/persistence remains browser-managed. */
 (function () {
   'use strict';
@@ -2103,7 +2103,7 @@ try {
 <script>
 
 /*
-  NEXORA — unified local AI + public research connector (v13 · 207 APIs)
+  NEXORA — unified local AI + public research connector (v15 · 315 API sources)
   INSTALL: keep the original app script, remove every older AI connector block, then paste this
   entire <script> block immediately before </body>, after the original UI script.
 
@@ -2117,8 +2117,8 @@ try {
   Library of Congress, The Met, Eurostat, Spaceflight News, Gutendex,
   DuckDuckGo Instant Answers, ISS tracking, Nager.Date and Sunrise-Sunset. Gemini uses
   only the free-tier gemini-3.1-flash-lite model and requires an unbilled project.
-  This v12 build catalogues 207 sources, including 100 additions over the original
-  build. New adapters use the same shared fetch/caching/error/CORS handling as Wikipedia.
+  This v15 build retains the 210-source general research network and adds 100 HTML/front-end specialist API endpoints, plus WPT, Mozilla Bugzilla, OpenAdvisories and PageSpeed specialist adapters.
+  The HTML layer uses public endpoints without user API keys; provider fair-use limits and CORS policies still apply.
   Public GET research calls can retry through cors.dev when a file:// null-origin
   CORS restriction blocks a direct request.
 
@@ -2135,8 +2135,8 @@ try {
 (() => {
   'use strict';
 
-  if (window.__NEXORA_CONNECTOR_V13__) return;
-  window.__NEXORA_CONNECTOR_V13__ = true;
+  if (window.__NEXORA_CONNECTOR_V15__) return;
+  window.__NEXORA_CONNECTOR_V15__ = true;
 
   const $ = id => document.getElementById(id);
   const CHAT_KEY = 'my_ai_ui_chats_v1';
@@ -2144,6 +2144,7 @@ try {
   const PROVIDER_KEY = 'nexora_ai_provider_v5';
   const API_KEYS_KEY = 'nexora_api_keys_local_v4';
   const LEGACY_API_KEYS_KEY = 'nexora_api_keys_session_v3';
+  const HORDE_KEY_VISIBILITY_KEY = 'nexora_aihorde_key_visibility_v1';
   const STORAGE_READY = window.NEXORA_STORE ? window.NEXORA_STORE.ready : Promise.resolve();
   let memoryKeys = {};
   let memoryProvider = 'local';
@@ -2786,7 +2787,7 @@ try {
       <option value="low">Low · 3 APIs</option>
       <option value="medium">Medium · 8 APIs</option>
       <option value="high">High · 15 APIs</option>
-      <option value="max">MAX · 207 APIs</option>
+      <option value="max">MAX · 315 sources</option>
     </select>
   `;
 
@@ -4655,6 +4656,11 @@ function setBusy(value) {
 
     const keys = readApiKeys();
 
+    let showHordeKey = false;
+    try {
+      showHordeKey = localStorage.getItem(HORDE_KEY_VISIBILITY_KEY) === 'show';
+    } catch (_) {}
+
     modal.style.maxHeight = '86vh';
     modal.style.overflowY = 'auto';
 
@@ -4765,13 +4771,24 @@ function setBusy(value) {
       field.insertAdjacentElement('afterend', toggle);
     }
 
-    $('nxToggleHordeKey').addEventListener('click', () => {
-      const field = $('nxKey_aihorde');
-      const button = $('nxToggleHordeKey');
-      const show = field.type === 'password';
+    const hordeKeyField = $('nxKey_aihorde');
+    const hordeKeyToggle = $('nxToggleHordeKey');
 
-      field.type = show ? 'text' : 'password';
-      button.textContent = show ? 'Hide key' : 'Show key';
+    hordeKeyField.type = showHordeKey ? 'text' : 'password';
+    hordeKeyToggle.textContent = showHordeKey ? 'Hide key' : 'Show key';
+
+    hordeKeyToggle.addEventListener('click', () => {
+      showHordeKey = hordeKeyField.type === 'password';
+
+      hordeKeyField.type = showHordeKey ? 'text' : 'password';
+      hordeKeyToggle.textContent = showHordeKey ? 'Hide key' : 'Show key';
+
+      try {
+        localStorage.setItem(
+          HORDE_KEY_VISIBILITY_KEY,
+          showHordeKey ? 'show' : 'hide'
+        );
+      } catch (_) {}
     });
 
     $('nxClearKeys').addEventListener('click', () => {
@@ -4928,6 +4945,14 @@ function updateProviderLabels() {
     ['Sunrise-Sunset API v2', 'Local sunrise, sunset, solar noon, twilight and golden-hour times · no API key; attribution link included', 'https://sunrise-sunset.org/api']
   );
 
+  // Additional frontend-development integrations. These are public endpoints:
+  // no API key, account, paid plan, or per-user setup is required.
+  RESEARCH_APIS.push(
+    ['Can I Use Browser Support Data', 'Feature-by-feature browser compatibility data from the open Can I Use dataset · no API key', 'https://caniuse.com/'],
+    ['jsDelivr Public Package API', 'Public npm package versions, file metadata and CDN entry-point information · no API key', 'https://www.jsdelivr.com/documentation'],
+    ['Bundlephobia API', 'Minified/gzipped bundle size and dependency cost for npm packages · no API key', 'https://bundlephobia.com/']
+  );
+
   function openResearchCatalogue() {
     const modal = $('modal');
     const backdrop = $('modalBackdrop');
@@ -4935,8 +4960,9 @@ function updateProviderLabels() {
     modal.style.maxHeight = '86vh';
     modal.style.overflowY = 'auto';
     modal.innerHTML = `
-      <h2>NEXORA · Research APIs</h2>
-      <p class="nx-modal-note">${RESEARCH_APIS.length} public research sources are registered in NEXORA. The 100 new integrations use public or anonymous endpoints, so users do not need to enter research API keys. Public quotas, provider terms and occasional CORS relay use still apply; some services offer optional registration for higher limits. Research APIs are separate from optional Gemini/OpenRouter AI-provider keys. NEXORA selects relevant sources for each question instead of calling every API.</p>
+      <h2>NEXORA · Developer & Research APIs</h2>
+      <p class="nx-modal-note"><strong>HTML Dev Mode:</strong> includes a 100-endpoint specialist layer across WHATWG/W3C/ECMAScript standards repositories, web-platform tests, frontend npm tooling metadata and download stats, plus dedicated WPT results, Mozilla Bugzilla, OpenAdvisories package-security and anonymous PageSpeed integrations. It complements MDN, W3C validation, Can I Use, jsDelivr, cdnjs and Bundlephobia. The catalogue shows the exact endpoint URL and links to its documentation. These specialist research endpoints are public and keyless; NEXORA selects relevant endpoints for each question instead of firing every request at once.</p>
+      <p class="nx-modal-note">${RESEARCH_APIS.length} public research sources are registered in NEXORA. The HTML/CSS/JavaScript development layer uses public, keyless endpoints: no API key, account, subscription or paid plan is required for these research integrations. NEXORA selects only relevant sources instead of calling every endpoint for every question. Public services can still rate-limit, change or temporarily go offline; no third-party uptime can be guaranteed. AI model routing is separate, and anonymous AI Horde access remains available without a key.</p>
       <div class="nx-api-list">${RESEARCH_APIS.map(([name, description, url]) => `<div class="nx-api-row"><div><strong>${name}</strong><small>${description}</small></div><a href="${url}" target="_blank" rel="noopener noreferrer">Website ↗</a></div>`).join('')}</div>
       <p class="nx-modal-note">Public endpoints can change, rate-limit requests, or be blocked by browser CORS rules. Do not search for private information. Research is automatic for relevant questions; choose Low, Medium or High for the search depth.</p>
 
@@ -5650,6 +5676,45 @@ async function askAI(messages, parentSignal) {
         (codingFollowUp && isCodingRequest(recentContext))
       );
 
+    // HTML specialist instructions are applied even when the optional
+    // dedicated-model toggle is off. Anonymous AI Horde remains keyless.
+    const htmlSpecialistMode =
+      isHtmlCodingRequest(latestUserText) ||
+      (codingFollowUp && isHtmlCodingRequest(recentContext));
+
+    const htmlSpecialistInstructions = `
+NEXORA HTML / CSS / JAVASCRIPT SPECIALIST MODE:
+
+MISSION:
+Produce dependable, complete frontend code. Treat HTML, CSS and browser JavaScript as a first-class specialist domain, not as generic snippets.
+
+IMPLEMENTATION RULES:
+- First classify the task: new build, existing-project modification, debugging, review, performance work, accessibility work, or explanation.
+- When source code or a project file is supplied, inspect the actual supplied material, preserve its architecture, names, IDs, event listeners, storage keys, settings, mobile behaviour and existing working features. Do not invent unseen code.
+- For modifications to an existing project, prefer exact FIND THIS / REPLACE WITH THIS patches when that is the safest, smallest change. Do not replace a whole file when a focused patch is safer.
+- When the user requests a complete single-file project, return one complete HTML document with its CSS and JavaScript included. Do not use placeholders, TODOs, omitted sections or ellipses.
+- Use semantic HTML, accessible labels, keyboard operation, visible focus states, appropriate headings and reduced-motion support. Use ARIA only when native HTML semantics are insufficient.
+- Prefer responsive mobile-first CSS, fluid sizing, robust layouts and progressive enhancement. Do not assume a desktop-only viewport.
+- Prefer vanilla HTML, CSS and JavaScript when they are sufficient. If a library materially improves the result, choose a free public package, verify its identity/version using the keyless package sources where available, pin the version, and explain any external network dependency.
+- Never recommend paid services, paid APIs, account-gated APIs or user-entered API keys as dependencies for the HTML research layer. Public sources may still impose fair-use limits or experience outages.
+- Use Can I Use results only for the exact feature and dataset version returned. Do not convert missing data into a compatibility guarantee.
+- Use W3C validator results as markup/CSS evidence only; they do not prove JavaScript logic, accessibility, security or runtime behaviour.
+
+JAVASCRIPT QUALITY:
+- Avoid eval, Function constructors, document.write and unsafe insertion of untrusted strings into innerHTML.
+- Validate input, handle rejected promises, network failures, storage quota errors and missing DOM elements.
+- Avoid global-name collisions. Keep state and helpers scoped. Clean up timers, observers, listeners and animation frames when their lifecycle ends.
+- Use requestAnimationFrame for visual animation, clamp large frame deltas, and avoid expensive DOM writes inside tight loops.
+- For canvas, account for devicePixelRatio without allowing unbounded backing-store sizes. Keep keyboard and touch input usable.
+- Do not store secrets in localStorage. Do not claim a browser API, external package or endpoint exists unless the supplied source or official documentation supports it.
+
+OUTPUT AND VERIFICATION:
+- Match the requested output format. A short snippet request gets a focused snippet; a complete-project request gets a complete project.
+- Before responding, check element IDs, selectors, event handlers, declared variables, function references, brackets, quotes, template strings, async paths, dependency URLs and state transitions.
+- When a validation or runtime tool has actually run, report its real findings. Otherwise say the code was reviewed but not executed; never claim testing that did not occur.
+- Explain any unavoidable limitation plainly. Correctness, completeness, accessibility, mobile support and maintainability take priority over impressive but fragile effects.
+`;
+
     const allowOpenRouter =
       available.includes('openrouter') &&
       Boolean(String(keys.openrouter || '').trim());
@@ -5807,7 +5872,8 @@ const routedMessages = messages.map((message, index) => {
 
   const additionalInstructions = [
     renderingInstructions,
-    ...(useCodingRoute ? [codingInstructions] : [])
+    ...(useCodingRoute || htmlSpecialistMode ? [codingInstructions] : []),
+    ...(htmlSpecialistMode ? [htmlSpecialistInstructions] : [])
   ].join('\n\n');
 
   return {
@@ -7387,10 +7453,10 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
     const value = String(text || '');
 
     const topic =
-      /\b(?:html5?|css3?|javascript|js|dom|website|web page|web app|frontend|front-end|browser api|responsive design)\b/i.test(value);
+      /\b(?:html5?|css3?|javascript|js|ecmascript|dom|website|web page|web app|frontend|front-end|browser api|responsive design|fetch api|url api|service workers?|web components?|svg|aria|accessibility|a11y|wcag|web vitals|pagespeed|page speed|lighthouse|cross[- ]browser|browser compatibility|wpt|web platform tests?|webdriver|firefox|gecko|npm|package\.json|prettier|eslint|stylelint|htmlhint|markuplint|html-validate|axe[- ]core|pa11y|postcss|lightningcss)\b/i.test(value);
 
     const action =
-      /\b(?:build|create|make|write|generate|code|debug|fix|refactor|implement|review|explain|optimi[sz]e|improve|modify|update|validate|check|troubleshoot|help|example|how to|why does|what is)\b/i.test(value);
+      /\b(?:build|create|make|write|generate|code|debug|bug|issue|fix|refactor|implement|review|explain|optimi[sz]e|improve|modify|update|validate|validator|validation|lint|linter|audit|check|test|testing|support|compatibility|differences?|version|metadata|downloads?|search|lookup|security|vulnerabilit(?:y|ies)|troubleshoot|help|example|how to|why does|what is)\b/i.test(value);
 
     const suppliedCode =
       /```(?:html|css|javascript|js)\b|<\s*(?:!doctype|html|head|body|style|script)\b/i.test(value);
@@ -7399,7 +7465,15 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
   }
 
   function isBrowserLibraryQuery(text) {
-    return /\b(?:cdnjs|cdn library|javascript library|js library|css framework|ui framework|component library|three\.?js|chart\.?js|gsap|bootstrap|tailwind|jquery|react|vue|angular|d3|leaflet|lucide|font[\s-]?awesome|animate\.css)\b/i.test(String(text || ''));
+    return /\b(?:cdnjs|cdn library|javascript library|js library|npm package|package size|bundle size|css framework|ui framework|component library|three\.?js|chart\.?js|phaser|pixi(?:\.js)?|matter\.?js|p5(?:\.js)?|gsap|anime\.?js|bootstrap|tailwind|jquery|react|vue|angular|svelte|lit|alpine(?:\.js)?|vite|astro|d3|leaflet|lucide|font[\s-]?awesome|animate\.css|prettier|eslint|htmlhint)\b/i.test(String(text || ''));
+  }
+
+  function isBrowserCompatibilityQuery(text) {
+    return /\b(?:browser support|browser compatibility|compatibility data|supported browsers?|support(?:ed)? in (?:chrome|firefox|safari|edge)|works? in (?:chrome|firefox|safari|edge)|can i use|caniuse|fallback for|css grid support|flexbox support|container quer(?:y|ies) support|view transitions support|web api support)\b/i.test(String(text || ''));
+  }
+
+  function isPackageSizeQuery(text) {
+    return /\b(?:bundle size|package size|bundlephobia|how large is|how big is|lighter library|smallest bundle|compare (?:the )?(?:bundle|package) sizes?|tree[- ]shak(?:e|ing)|bundle budget|dependency weight)\b/i.test(String(text || ''));
   }
 
   function packageRegistryKind(text) {
@@ -8163,6 +8237,173 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
     }).filter(item => item.title && item.url);
   }
 
+
+  // Resolve recognizable frontend packages without asking the user for a key.
+  function extractFrontendPackages(text) {
+    const value = String(text || '');
+    const rules = [
+      [/\bthree(?:\.js)?\b/i, 'three'],
+      [/\bchart\.?(?:js)?\b/i, 'chart.js'],
+      [/\bphaser\b/i, 'phaser'],
+      [/\bpixi(?:\.js)?\b/i, 'pixi.js'],
+      [/\bmatter(?:\.js)?\b/i, 'matter-js'],
+      [/\bp5(?:\.js)?\b/i, 'p5'],
+      [/\bgsap\b/i, 'gsap'],
+      [/\banime(?:\.js)?\b/i, 'animejs'],
+      [/\bbootstrap\b/i, 'bootstrap'],
+      [/\btailwind(?:\s+css)?\b/i, 'tailwindcss'],
+      [/\bjquery\b/i, 'jquery'],
+      [/\breact\b/i, 'react'],
+      [/\bvue(?:\.js)?\b/i, 'vue'],
+      [/\bangular\b/i, '@angular/core'],
+      [/\bsvelte\b/i, 'svelte'],
+      [/\blit(?:\.dev)?\b/i, 'lit'],
+      [/\balpine(?:\.js)?\b/i, 'alpinejs'],
+      [/\bd3(?:\.js)?\b/i, 'd3'],
+      [/\bleaflet\b/i, 'leaflet'],
+      [/\blucide\b/i, 'lucide'],
+      [/\bfont[\s-]?awesome\b/i, '@fortawesome/fontawesome-free'],
+      [/\bvite\b/i, 'vite'],
+      [/\bastro\b/i, 'astro'],
+      [/\bprettier\b/i, 'prettier'],
+      [/\beslint\b/i, 'eslint'],
+      [/\bhtmlhint\b/i, 'htmlhint']
+    ];
+    const found = [];
+    for (const [pattern, packageName] of rules) {
+      if (pattern.test(value) && !found.includes(packageName)) found.push(packageName);
+    }
+    const explicit = value.match(/\b(?:npm\s+package|package)\s+(@?[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)?)/i);
+    if (explicit?.[1]) {
+      const name = explicit[1].replace(/[.,;:!?]+$/, '');
+      if (name && !found.includes(name)) found.unshift(name);
+    }
+    return found.slice(0, 3);
+  }
+
+  // jsDelivr's public API exposes npm package versions and entry points.
+  async function jsDelivrPackageResearch(text, limit, signal) {
+    const packages = extractFrontendPackages(text);
+    if (!packages.length) return [];
+    const settled = await Promise.allSettled(packages.slice(0, Math.min(3, limit || 3)).map(async packageName => {
+      const path = packageName.split('/').map(segment => encodeURIComponent(segment)).join('/');
+      const data = await fetchJSON(`https://data.jsdelivr.com/v1/packages/npm/${path}`, signal, 15000);
+      const versions = Array.isArray(data?.versions) ? data.versions : [];
+      const latest = String(data?.tags?.latest || data?.latest || versions[0] || 'not supplied');
+      return {
+        source: 'jsDelivr Public Package API',
+        title: `${packageName} · public package metadata`,
+        url: safeSourceUrl(`https://www.jsdelivr.com/package/npm/${packageName}`),
+        text: [
+          `Package: ${packageName}.`,
+          `Latest tag: ${latest}.`,
+          versions.length ? `Recent versions returned: ${versions.slice(0, 8).join(', ')}.` : '',
+          'Use a pinned version in production rather than an unpinned latest URL. Verify the package licence and official project documentation before adopting it.'
+        ].filter(Boolean).join(' ')
+      };
+    }));
+    const results = settled.filter(item => item.status === 'fulfilled').map(item => item.value);
+    if (!results.length && settled.length) throw settled.find(item => item.status === 'rejected')?.reason || new Error('jsDelivr did not return package metadata.');
+    return results;
+  }
+
+  // Bundlephobia provides package-size data without a user token or account.
+  async function bundlephobiaResearch(text, limit, signal) {
+    const packages = extractFrontendPackages(text);
+    if (!packages.length) return [];
+    const settled = await Promise.allSettled(packages.slice(0, Math.min(2, limit || 2)).map(async packageName => {
+      const data = await fetchJSON(
+        `https://bundlephobia.com/api/size?package=${encodeURIComponent(packageName)}`,
+        signal,
+        22000
+      );
+      const kb = value => Number.isFinite(Number(value)) ? `${(Number(value) / 1024).toFixed(1)} KB` : 'not reported';
+      return {
+        source: 'Bundlephobia API',
+        title: `${data.name || packageName} · bundle cost`,
+        url: safeSourceUrl(`https://bundlephobia.com/package/${encodeURIComponent(packageName)}`),
+        text: [
+          `Resolved version: ${data.version || 'not supplied'}.`,
+          `Minified: ${kb(data.size)}.`,
+          `Gzipped: ${kb(data.gzip)}.`,
+          `Dependency count: ${Number.isFinite(Number(data.dependencyCount)) ? data.dependencyCount : 'not reported'}.`,
+          `Tree-shakeable: ${data.hasJSNext === true || data.hasJSModule === true ? 'module entry point reported' : 'not confirmed'}.`,
+          `Has side effects: ${data.hasSideEffects === true ? 'yes' : data.hasSideEffects === false ? 'no' : 'not reported'}.`,
+          'Bundle figures are package-version-specific estimates; compare alternatives and validate the actual production build.'
+        ].join(' ')
+      };
+    }));
+    const results = settled.filter(item => item.status === 'fulfilled').map(item => item.value);
+    if (!results.length && settled.length) throw settled.find(item => item.status === 'rejected')?.reason || new Error('Bundlephobia did not return package-size data.');
+    return results;
+  }
+
+  // Can I Use data is downloaded from its open CC BY 4.0 dataset via jsDelivr.
+  // Only explicitly requested or clearly named features are looked up.
+  function canIUseFeatureIds(text) {
+    const value = String(text || '');
+    const rules = [
+      [/\b(?:css\s+grid|grid layout)\b/i, 'css-grid'],
+      [/\bflexbox\b/i, 'flexbox'],
+      [/\bcss nesting\b/i, 'css-nesting'],
+      [/\b:has\s*\(|css has selector/i, 'css-has'],
+      [/\bcontainer quer(?:y|ies)\b/i, 'css-container-queries'],
+      [/\bview transitions?\b/i, 'view-transitions'],
+      [/\bscroll[- ]driven animations?\b/i, 'scroll-driven-animations'],
+      [/\bbackdrop[- ]filter\b/i, 'css-backdrop-filter'],
+      [/\bcss custom properties|css variables\b/i, 'css-variables'],
+      [/\baspect[- ]ratio\b/i, 'aspect-ratio'],
+      [/\bpopover(?: api| attribute| element)?\b/i, 'popover'],
+      [/\b(?:dialog element|html dialog)\b/i, 'dialog'],
+      [/\bwebgl\b/i, 'webgl'],
+      [/\bcanvas(?: api| element)?\b/i, 'canvas'],
+      [/\blocalstorage|local storage\b/i, 'namevalue-storage'],
+      [/\bfetch api\b/i, 'fetch'],
+      [/\bwebsockets?\b/i, 'websockets'],
+      [/\bintersectionobserver\b/i, 'intersectionobserver'],
+      [/\bresizeobserver\b/i, 'resizeobserver'],
+      [/\bweb workers?\b/i, 'webworkers'],
+      [/\bes modules?|javascript modules?\b/i, 'es6-module']
+    ];
+    return [...new Set(rules.filter(([pattern]) => pattern.test(value)).map(([, id]) => id))].slice(0, 5);
+  }
+
+  async function canIUseResearch(text, limit, signal) {
+    const featureIds = canIUseFeatureIds(text);
+    if (!featureIds.length) return [];
+    const dataset = await fetchJSON(
+      'https://cdn.jsdelivr.net/gh/Fyrd/caniuse@main/data.json',
+      signal,
+      22000
+    );
+    const features = dataset?.data || dataset || {};
+    const browsers = ['chrome', 'edge', 'firefox', 'safari', 'ios_saf', 'android'];
+    const statusLabel = raw => {
+      const code = String(raw || 'u').trim().charAt(0).toLowerCase();
+      return code === 'y' ? 'supported' : code === 'a' ? 'partial/prefixed support' : code === 'n' ? 'not supported' : code === 'p' ? 'partial support' : 'unknown';
+    };
+    return featureIds.slice(0, Math.min(5, limit || 5)).map(id => {
+      const feature = features[id];
+      if (!feature) return null;
+      const support = browsers.map(browser => {
+        const versions = feature.stats?.[browser] || {};
+        const keys = Object.keys(versions).filter(key => /^\d+(?:\.\d+)?$/.test(key)).sort((a, b) => Number(a) - Number(b));
+        const version = keys[keys.length - 1];
+        return version ? `${browser} ${version}: ${statusLabel(versions[version])} (${versions[version]})` : '';
+      }).filter(Boolean);
+      return {
+        source: 'Can I Use Browser Support Data',
+        title: `${feature.title || id} · browser compatibility`,
+        url: safeSourceUrl(`https://caniuse.com/${id}`),
+        text: [
+          feature.description ? String(feature.description).slice(0, 450) : '',
+          support.length ? `Latest listed releases in the dataset: ${support.join('; ')}.` : 'No browser version details were present in the returned record.',
+          feature.usage_perc_y != null ? `Global usage with full support in the dataset: ${feature.usage_perc_y}%.` : '',
+          'Dataset attribution: Can I Use, licensed under CC BY 4.0. Browser support data changes over time; consult the live feature page before making a compatibility guarantee.'
+        ].filter(Boolean).join(' ')
+      };
+    }).filter(Boolean);
+  }
 
   // Extract CSS from a CSS code block, a style element, or a CSS snippet.
   function extractCssForValidation(text) {
@@ -10071,8 +10312,338 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
     return tasks;
   }
 
+  // ============================================================
+  // NEXORA v15 — 100 HTML / FRONT-END SPECIALIST API ENDPOINTS
+  // 72 endpoint integrations across 12 web-standard repositories
+  // + 28 npm metadata/download endpoints across 14 front-end tools.
+  // All are public GET endpoints; no key/account/setup is required.
+  // GitHub's anonymous API quota is limited, so requests are topic-routed
+  // and the shared cache is used. This is 100 endpoints, not 100 vendors.
+  // ============================================================
+
+  const HTML_STANDARD_REPOS = [
+    { name: 'WHATWG HTML Standard', repo: 'whatwg/html', docs: 'https://html.spec.whatwg.org/', test: /\b(html|markup|doctype|semantic elements?|forms?|form controls?|templates?|iframes?|canvas element|media elements?|custom elements?)\b/i },
+    { name: 'WHATWG DOM Standard', repo: 'whatwg/dom', docs: 'https://dom.spec.whatwg.org/', test: /\b(dom|document object model|eventtarget|event bubbling|mutationobserver|shadow dom|node tree|element api)\b/i },
+    { name: 'WHATWG URL Standard', repo: 'whatwg/url', docs: 'https://url.spec.whatwg.org/', test: /\b(url api|urlsearchparams|query parameters?|url parsing|url encoding|percent encoding|relative urls?)\b/i },
+    { name: 'WHATWG Fetch Standard', repo: 'whatwg/fetch', docs: 'https://fetch.spec.whatwg.org/', test: /\b(fetch api|cors|cross[- ]origin|request api|response api|http request|credentials mode|preflight)\b/i },
+    { name: 'ECMAScript Language Specification', repo: 'tc39/ecma262', docs: 'https://tc39.es/ecma262/', test: /\b(javascript|ecmascript|js language|javascript syntax|javascript semantics|promise|async functions?|modules?|proxies?|iterators?|generators?|array methods?)\b/i },
+    { name: 'WHATWG Streams Standard', repo: 'whatwg/streams', docs: 'https://streams.spec.whatwg.org/', test: /\b(readable streams?|writable streams?|transform streams?|streaming response|backpressure|stream api)\b/i },
+    { name: 'W3C CSS Working Group Drafts', repo: 'w3c/csswg-drafts', docs: 'https://drafts.csswg.org/', test: /\b(css|stylesheet|selectors?|flexbox|grid layout|container quer(?:y|ies)|css animation|css transition|media quer(?:y|ies)|responsive design|layout)\b/i },
+    { name: 'W3C SVG Working Group', repo: 'w3c/svgwg', docs: 'https://www.w3.org/Graphics/SVG/', test: /\b(svg|vector graphics?|viewbox|svg path|svg animation|svg filters?)\b/i },
+    { name: 'WAI-ARIA Authoring Practices', repo: 'w3c/aria-practices', docs: 'https://www.w3.org/WAI/ARIA/apg/', test: /\b(accessibility|a11y|aria|screen reader|keyboard navigation|focus management|wcag|accessible|semantic controls?)\b/i },
+    { name: 'W3C WebDriver Standard', repo: 'w3c/webdriver', docs: 'https://www.w3.org/TR/webdriver2/', test: /\b(webdriver|selenium|browser automation|automated browser|browser testing|e2e testing|end[- ]to[- ]end test)\b/i },
+    { name: 'W3C Service Workers', repo: 'w3c/ServiceWorker', docs: 'https://w3c.github.io/ServiceWorker/', test: /\b(service workers?|offline web|pwa|progressive web app|background sync|service worker cache)\b/i },
+    { name: 'Web Platform Tests', repo: 'web-platform-tests/wpt', docs: 'https://web-platform-tests.org/', test: /\b(browser compatibility|cross[- ]browser|interoperab|web platform tests?|wpt|browser differences?|support matrix|feature support)\b/i }
+  ];
+
+  const HTML_TOOL_PACKAGES = [
+    { name: 'html-validate', docs: 'https://html-validate.org/', test: /\b(html-validate|html validator|html validation|markup validation)\b/i },
+    { name: 'markuplint', docs: 'https://markuplint.dev/', test: /\b(markuplint|markup lint|html lint|html linter)\b/i },
+    { name: 'htmlhint', docs: 'https://htmlhint.com/', test: /\b(htmlhint|html hint)\b/i },
+    { name: 'prettier', docs: 'https://prettier.io/', test: /\b(prettier|format html|html formatter|format css|format javascript|code formatter)\b/i },
+    { name: 'eslint', docs: 'https://eslint.org/', test: /\b(eslint|javascript lint|js linter|lint javascript)\b/i },
+    { name: 'stylelint', docs: 'https://stylelint.io/', test: /\b(stylelint|css lint|css linter|lint css)\b/i },
+    { name: 'axe-core', docs: 'https://github.com/dequelabs/axe-core', test: /\b(axe[- ]core|automated accessibility|accessibility|a11y|wcag|aria)\b/i },
+    { name: 'pa11y', docs: 'https://pa11y.org/', test: /\b(pa11y|accessibility|a11y|wcag|aria)\b/i },
+    { name: 'lighthouse', docs: 'https://developer.chrome.com/docs/lighthouse/overview/', test: /\b(lighthouse|page speed audit|performance audit|seo audit|best practices audit)\b/i },
+    { name: 'web-vitals', docs: 'https://github.com/GoogleChrome/web-vitals', test: /\b(web-vitals|core web vitals|largest contentful paint|interaction to next paint|cumulative layout shift)\b/i },
+    { name: 'browserslist', docs: 'https://browsersl.ist/', test: /\b(browserslist|browser target|browser support targets|supported browsers)\b/i },
+    { name: 'caniuse-lite', docs: 'https://github.com/browserslist/caniuse-lite', test: /\b(caniuse-lite|caniuse data|browser compatibility dataset)\b/i },
+    { name: 'postcss', docs: 'https://postcss.org/', test: /\b(postcss|css post-processing|postcss plugin)\b/i },
+    { name: 'lightningcss', docs: 'https://lightningcss.dev/', test: /\b(lightningcss|lightning css|css minifier|css transform)\b/i }
+  ];
+
+  const HTML_SPEC_ENDPOINT_DEFINITIONS = HTML_STANDARD_REPOS.flatMap(spec => {
+    const root = `https://api.github.com/repos/${spec.repo}`;
+    return [
+      { name: `${spec.name} · repository metadata API`, description: 'Repository description, default branch, activity, licence and topic metadata · public GitHub REST endpoint', url: root, docs: spec.docs },
+      { name: `${spec.name} · latest commits API`, description: 'Latest specification or test-suite change metadata · public GitHub REST endpoint', url: `${root}/commits?per_page=1`, docs: spec.docs },
+      { name: `${spec.name} · open issues API`, description: 'Open standards discussions and tracked implementation issues · public GitHub REST endpoint', url: `${root}/issues?state=open&per_page=5`, docs: spec.docs },
+      { name: `${spec.name} · releases API`, description: 'Published release metadata where the project uses GitHub releases · public GitHub REST endpoint', url: `${root}/releases?per_page=3`, docs: spec.docs },
+      { name: `${spec.name} · tags API`, description: 'Version and reference tags for the standards or test repository · public GitHub REST endpoint', url: `${root}/tags?per_page=5`, docs: spec.docs },
+      { name: `${spec.name} · language statistics API`, description: 'Repository language statistics for standards and browser test infrastructure · public GitHub REST endpoint', url: `${root}/languages`, docs: spec.docs }
+    ];
+  });
+
+  const HTML_PACKAGE_ENDPOINT_DEFINITIONS = HTML_TOOL_PACKAGES.flatMap(tool => [
+    { name: `${tool.name} · npm package metadata API`, description: 'Latest published version, licence, maintainers, dependencies, keywords and repository metadata · public npm Registry endpoint', url: `https://registry.npmjs.org/${tool.name}/latest`, docs: tool.docs },
+    { name: `${tool.name} · npm downloads API`, description: 'Last-month package download statistics · public npm downloads endpoint', url: `https://api.npmjs.org/downloads/point/last-month/${tool.name}`, docs: tool.docs }
+  ]);
+
+  const HTML_SPECIALIST_API_CATALOG = [
+    ...HTML_SPEC_ENDPOINT_DEFINITIONS,
+    ...HTML_PACKAGE_ENDPOINT_DEFINITIONS
+  ];
+
+  if (HTML_SPECIALIST_API_CATALOG.length !== 100) {
+    throw new Error(`NEXORA HTML specialist endpoint count is ${HTML_SPECIALIST_API_CATALOG.length}, expected 100.`);
+  }
+
+  RESEARCH_APIS.push(...HTML_SPECIALIST_API_CATALOG.map(api => [api.name, `${api.description} · Endpoint: ${api.url}`, api.docs]));
+
+  // Additional specialist APIs with direct, topic-specific adapters.
+  RESEARCH_APIS.push(
+    ['WPT Results Runs API', 'Recent browser test-run metadata from Web Platform Tests · public, no API key', 'https://wpt.fyi/api/runs'],
+    ['WPT Results Search API', 'Searches real browser conformance results for web-platform tests · public, no API key', 'https://wpt.fyi/api/search'],
+    ['Mozilla Bugzilla REST API', 'Public Firefox and Gecko browser-engine bug reports · no API key for public records', 'https://bugzilla.mozilla.org/rest/bug'],
+    ['OpenAdvisories Package Security API', 'Checks exact npm package versions against public vulnerability and malicious-package reports · no key', 'https://www.openadvisories.org/api'],
+    ['Google PageSpeed Insights API', 'Public Lighthouse performance, accessibility, best-practices and SEO audits; anonymous requests are best-effort and rate-limited', 'https://developers.google.com/speed/docs/insights/v5/get-started']
+  );
+
+  async function htmlStandardRepoResearch(spec, text, signal) {
+    const root = `https://api.github.com/repos/${spec.repo}`;
+    const headers = { Accept: 'application/vnd.github+json' };
+    const jobs = [
+      ['repository', root],
+      ['commits', `${root}/commits?per_page=1`]
+    ];
+
+    // Query the most useful third endpoint for the user's intent.
+    if (/\b(issue|bug|error|troubleshoot|debug|problem|discussion)\b/i.test(text)) {
+      jobs.push(['issues', `${root}/issues?state=open&per_page=5`]);
+    } else if (/\b(release|version|tag|latest|updated standard)\b/i.test(text)) {
+      jobs.push(['releases', `${root}/releases?per_page=3`]);
+    } else if (/\b(language|codebase|source code|repository stats)\b/i.test(text)) {
+      jobs.push(['languages', `${root}/languages`]);
+    } else {
+      jobs.push(['tags', `${root}/tags?per_page=5`]);
+    }
+
+    const settled = await Promise.allSettled(
+      jobs.map(([, url]) => fetchJSON(url, signal, 12000, headers))
+    );
+    const values = {};
+    const failures = [];
+    settled.forEach((result, index) => {
+      if (result.status === 'fulfilled') values[jobs[index][0]] = result.value;
+      else failures.push(`${jobs[index][0]}: ${String(result.reason?.message || result.reason).slice(0, 110)}`);
+    });
+
+    const repo = values.repository || {};
+    const commit = Array.isArray(values.commits) ? values.commits[0] : null;
+    const commitData = commit?.commit || {};
+    const extra = values.issues || values.releases || values.tags || values.languages || null;
+    const extraText = Array.isArray(extra)
+      ? extra.slice(0, 5).map(item => {
+          if (item?.title) return `#${item.number || ''} ${item.title} (${item.state || 'open'})`;
+          if (item?.tag_name || item?.name) return item.tag_name || item.name;
+          return '';
+        }).filter(Boolean).join('; ')
+      : extra && typeof extra === 'object'
+        ? Object.keys(extra).slice(0, 8).join(', ')
+        : '';
+
+    if (!repo.full_name && !commit && !extra) {
+      throw new Error(failures.join(' | ') || 'The public standards repository API returned no usable data.');
+    }
+
+    return [{
+      source: `${spec.name} · GitHub REST API`,
+      title: `${spec.name} · live standards repository`,
+      url: safeSourceUrl(repo.html_url || `https://github.com/${spec.repo}`),
+      text: [
+        repo.description || spec.docs,
+        repo.default_branch ? `Default branch: ${repo.default_branch}.` : '',
+        repo.updated_at ? `Repository updated: ${repo.updated_at}.` : '',
+        repo.pushed_at ? `Latest push: ${repo.pushed_at}.` : '',
+        repo.license?.spdx_id ? `Repository licence: ${repo.license.spdx_id}.` : '',
+        commitData.message ? `Latest commit: ${String(commitData.message).split('\n')[0].slice(0, 220)}.` : '',
+        commitData.author?.date ? `Commit date: ${commitData.author.date}.` : '',
+        commit?.html_url ? `Commit link: ${commit.html_url}.` : '',
+        extraText ? `Additional ${values.issues ? 'open issues' : values.releases ? 'releases' : values.tags ? 'tags' : 'language'} data: ${extraText}.` : '',
+        failures.length ? `Some optional GitHub endpoints were unavailable: ${failures.join('; ')}.` : '',
+        'This is repository activity and metadata, not a substitute for the published normative specification. Use the linked specification for normative requirements.'
+      ].filter(Boolean).join(' ')
+    }];
+  }
+
+  async function htmlNpmToolResearch(tool, signal) {
+    const encodedName = encodeURIComponent(tool.name).replace(/%2F/gi, '/');
+    const metaUrl = `https://registry.npmjs.org/${encodedName}/latest`;
+    const downloadsUrl = `https://api.npmjs.org/downloads/point/last-month/${encodedName}`;
+    const settled = await Promise.allSettled([
+      fetchJSON(metaUrl, signal, 13000),
+      fetchJSON(downloadsUrl, signal, 13000)
+    ]);
+    const meta = settled[0].status === 'fulfilled' ? settled[0].value : null;
+    const downloads = settled[1].status === 'fulfilled' ? settled[1].value : null;
+    if (!meta && !downloads) {
+      throw new Error(`npm metadata and download endpoints failed for ${tool.name}: ${settled.map(x => String(x.reason?.message || '')).join(' | ').slice(0, 180)}`);
+    }
+    const repo = typeof meta?.repository === 'string'
+      ? meta.repository
+      : meta?.repository?.url || '';
+    return [{
+      source: `${tool.name} · npm Registry and Downloads APIs`,
+      title: `${tool.name} · frontend tooling metadata`,
+      url: safeSourceUrl(tool.docs || `https://www.npmjs.com/package/${tool.name}`),
+      text: [
+        meta?.version ? `Latest registry version: ${meta.version}.` : '',
+        meta?.description ? String(meta.description).slice(0, 420) : '',
+        meta?.license ? `Licence: ${typeof meta.license === 'string' ? meta.license : meta.license.type || 'metadata supplied'}.` : 'Licence not present in latest metadata.',
+        repo ? `Source repository: ${repo}.` : '',
+        meta?.homepage ? `Homepage: ${meta.homepage}.` : '',
+        Array.isArray(meta?.keywords) ? `Keywords: ${meta.keywords.slice(0, 10).join(', ')}.` : '',
+        meta?.dependencies ? `Direct dependencies in latest version: ${Object.keys(meta.dependencies).length}.` : '',
+        downloads?.downloads != null ? `npm downloads in the last month: ${Number(downloads.downloads).toLocaleString()}.` : '',
+        settled.some(x => x.status === 'rejected') ? 'One of the two npm endpoints failed; the other endpoint still supplied partial data.' : '',
+        'Registry metadata and download counts are point-in-time signals, not a quality or security guarantee. Check the project documentation and licence before adopting the package.'
+      ].filter(Boolean).join(' ')
+    }];
+  }
+
+  function makeHtmlSpecialistTasks(text, depth, signal) {
+    const t = String(text || '');
+    const tasks = [];
+    const maxSpecs = depth === 'low' ? 1 : depth === 'medium' ? 1 : depth === 'high' ? 2 : 3;
+    let specs = HTML_STANDARD_REPOS.filter(spec => spec.test.test(t));
+    if (!specs.length && isHtmlCodingRequest(t) && /\b(?:html|markup|website|web page|web app|frontend|front[- ]end)\b/i.test(t)) specs = [HTML_STANDARD_REPOS[0]];
+    for (const spec of specs.slice(0, maxSpecs)) {
+      tasks.push({
+        name: `${spec.name} · public standards API`,
+        run: () => htmlStandardRepoResearch(spec, t, signal)
+      });
+    }
+
+    // Package metadata is retrieved only when the user asks about a named
+    // tool, validation/linting, accessibility, performance or browser targets.
+    let tools = HTML_TOOL_PACKAGES.filter(tool => tool.test.test(t));
+    if (!tools.length && /\b(?:html|css|javascript|frontend|front[- ]end)\b/i.test(t)) {
+      if (/\b(?:validate|validator|lint|linter|markup errors?)\b/i.test(t)) {
+        tools = HTML_TOOL_PACKAGES.slice(0, 3);
+      } else if (/\b(?:accessibility|a11y|aria|wcag)\b/i.test(t)) {
+        tools = HTML_TOOL_PACKAGES.filter(tool => ['axe-core', 'pa11y'].includes(tool.name));
+      } else if (/\b(?:performance|speed|web vitals|lcp|inp|cls)\b/i.test(t)) {
+        tools = HTML_TOOL_PACKAGES.filter(tool => ['lighthouse', 'web-vitals'].includes(tool.name));
+      }
+    }
+    const maxTools = depth === 'low' ? 1 : depth === 'medium' ? 1 : 2;
+    for (const tool of tools.slice(0, maxTools)) {
+      tasks.push({
+        name: `${tool.name} · npm metadata and downloads APIs`,
+        run: () => htmlNpmToolResearch(tool, signal)
+      });
+    }
+
+    if (/\b(?:cross[- ]browser|browser compatibility|interop|wpt|web platform tests?|feature support|support matrix)\b/i.test(t)) {
+      tasks.push({ name: 'Web Platform Tests · live results API', run: () => wptResultsResearch(t, signal) });
+    }
+    if (/\b(?:firefox bug|gecko bug|mozilla bug|firefox compatibility|firefox browser issue)\b/i.test(t)) {
+      tasks.push({ name: 'Mozilla Bugzilla · public browser issue API', run: () => mozillaBugzillaResearch(t, signal) });
+    }
+    if (!isPackageAuditQuery(t) && /\b(?:npm|package|dependency|security audit|vulnerabilit(?:y|ies)|malicious package)\b/i.test(t)) {
+      tasks.push({ name: 'OpenAdvisories · public npm security API', run: () => openAdvisoriesResearch(t, signal) });
+    }
+    if (/\b(?:pagespeed|page speed|lighthouse|core web vitals|performance audit|accessibility audit|seo audit)\b/i.test(t) && /https?:\/\//i.test(t)) {
+      tasks.push({ name: 'Google PageSpeed Insights · anonymous audit API', run: () => pageSpeedInsightsResearch(t, signal) });
+    }
+    return tasks;
+  }
+
+  async function wptResultsResearch(text, signal) {
+    const query = String(text || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .split(' ')
+      .filter(word => /^[a-z0-9_-]{3,}$/i.test(word))
+      .slice(0, 4)
+      .join(' ');
+    const runsUrl = 'https://wpt.fyi/api/runs?product=chrome&label=stable&max-count=1';
+    const runsData = await fetchJSON(runsUrl, signal, 16000);
+    const runs = Array.isArray(runsData) ? runsData : Array.isArray(runsData?.runs) ? runsData.runs : [];
+    const runIds = runs.map(run => run?.id).filter(id => Number.isFinite(Number(id))).slice(0, 3);
+    if (!runIds.length) {
+      return [{ source: 'Web Platform Tests API', title: 'WPT browser test run lookup', url: 'https://wpt.fyi/', text: 'The public WPT runs endpoint did not return a usable current run ID. No feature-level compatibility claim can be made from this lookup.' }];
+    }
+    const searchUrl = `https://wpt.fyi/api/search?run_ids=${runIds.join(',')}&q=${encodeURIComponent(query)}`;
+    const resultsData = await fetchJSON(searchUrl, signal, 18000);
+    const jsonText = JSON.stringify(resultsData || {}).slice(0, 2200);
+    return [{
+      source: 'Web Platform Tests API',
+      title: `Cross-browser web-platform test results · ${query || 'recent tests'}`,
+      url: safeSourceUrl(`https://wpt.fyi/results/?q=${encodeURIComponent(query)}`),
+      text: `Recent Chrome stable run IDs: ${runIds.join(', ')}. Public WPT API search response (truncated): ${jsonText}. WPT results are test-run evidence for the selected browser runs, not a guarantee across all browser versions or devices.`
+    }];
+  }
+
+  async function mozillaBugzillaResearch(text, signal) {
+    const terms = String(text || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 120);
+    const params = new URLSearchParams({
+      quicksearch: terms,
+      include_fields: 'id,summary,status,resolution,last_change_time',
+      limit: '5'
+    });
+    const data = await fetchJSON(`https://bugzilla.mozilla.org/rest/bug?${params}`, signal, 15000);
+    const bugs = Array.isArray(data?.bugs) ? data.bugs : [];
+    return bugs.map(bug => ({
+      source: 'Mozilla Bugzilla REST API',
+      title: `Firefox/Gecko bug ${bug.id}: ${bug.summary || 'Untitled bug'}`,
+      url: safeSourceUrl(`https://bugzilla.mozilla.org/show_bug.cgi?id=${bug.id}`),
+      text: `Status: ${bug.status || 'unknown'}${bug.resolution ? ` · Resolution: ${bug.resolution}` : ''}. Last changed: ${bug.last_change_time || 'not supplied'}. Public bug-tracker information is implementation context, not a web-standard requirement.`
+    }));
+  }
+
+  async function openAdvisoriesResearch(text, signal) {
+    const dependencies = extractProjectDependencies(text)
+      .filter(item => item.pinned && /^(?:NPM|npm)$/i.test(String(item.system || item.ecosystem || '')))
+      .slice(0, 3);
+    if (!dependencies.length) return [];
+    const settled = await Promise.allSettled(dependencies.map(async item => {
+      const url = `https://www.openadvisories.org/api/check/npm/${encodeURIComponent(item.name)}/${encodeURIComponent(item.version)}`;
+      const data = await fetchJSON(url, signal, 14000);
+      const advisories = Array.isArray(data?.vulnerabilities) ? data.vulnerabilities : [];
+      const malicious = Array.isArray(data?.malicious) ? data.malicious : [];
+      return {
+        source: 'OpenAdvisories Package Security API',
+        title: `${item.name}@${item.version} · ${data?.vulnerable ? 'reported vulnerable' : 'no reported vulnerability'}`,
+        url: safeSourceUrl(data?.url || `https://www.openadvisories.org/`),
+        text: `Known package: ${data?.known_package === false ? 'not found in source data' : 'yes or not specified'}. Vulnerable: ${Boolean(data?.vulnerable)}. Vulnerability reports: ${advisories.map(x => x.id || x.title || 'unnamed').slice(0, 6).join(', ') || 'none returned'}. Malicious-package reports: ${malicious.map(x => x.id || x.name || 'unnamed').slice(0, 4).join(', ') || 'none returned'}. This source may be incomplete; absence of a report is not proof of safety.`
+      };
+    }));
+    return settled.filter(item => item.status === 'fulfilled').map(item => item.value);
+  }
+
+  async function pageSpeedInsightsResearch(text, signal) {
+    const candidate = String(text || '').match(/https?:\/\/[^\s<>{}"']+/i)?.[0]?.replace(/[),.;!?]+$/, '');
+    if (!candidate) return [];
+    let target;
+    try { target = new URL(candidate); } catch (_) { return []; }
+    if (!/^https?:$/.test(target.protocol)) return [];
+    const params = new URLSearchParams({
+      url: target.href,
+      strategy: /\bdesktop\b/i.test(text) ? 'DESKTOP' : 'MOBILE',
+      category: 'PERFORMANCE'
+    });
+    ['ACCESSIBILITY', 'BEST_PRACTICES', 'SEO'].forEach(category => params.append('category', category));
+    const data = await fetchJSON(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params}`, signal, 45000);
+    const categories = data?.lighthouseResult?.categories || {};
+    const scores = ['performance', 'accessibility', 'best-practices', 'seo']
+      .map(key => categories[key] ? `${categories[key].title || key}: ${Math.round(Number(categories[key].score || 0) * 100)}/100` : '')
+      .filter(Boolean);
+    const audits = data?.lighthouseResult?.audits || {};
+    const opportunities = Object.values(audits)
+      .filter(audit => audit?.details?.type === 'opportunity' && audit?.score !== null && Number(audit?.score) < 1)
+      .sort((a, b) => Number(a.score) - Number(b.score))
+      .slice(0, 5)
+      .map(audit => `${audit.title || audit.id}${audit.displayValue ? ` (${audit.displayValue})` : ''}`);
+    return [{
+      source: 'Google PageSpeed Insights API',
+      title: `PageSpeed audit · ${target.hostname}`,
+      url: safeSourceUrl(`https://pagespeed.web.dev/analysis?url=${encodeURIComponent(target.href)}`),
+      text: [scores.join('; ') || 'Lighthouse categories were not present in the returned response.', opportunities.length ? `Priority opportunities: ${opportunities.join('; ')}.` : '', 'Anonymous API access is best-effort and can be rate-limited; no API key was supplied. A lab audit is a snapshot and can vary between runs and devices.'].filter(Boolean).join(' ')
+    }];
+  }
+
+
   // Research limits for each search depth.
-  const MAX_RESEARCH_APIS = 207;
+  const MAX_RESEARCH_APIS = 315;
 
   const DEPTH_LIMITS = Object.freeze({
     low: 3,
@@ -10152,12 +10723,36 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
       ? extractProjectDependencies(text)
       : [];
 
-    // HTML, CSS and JavaScript documentation.
+    // HTML, CSS and JavaScript documentation and specialist source data.
     if (htmlCodingQuery) {
       tasks.push({
         name: 'MDN Web Docs',
         run: () => mdnWebDocsResearch(text, limit, signal)
       });
+
+      if (isBrowserCompatibilityQuery(text) || canIUseFeatureIds(text).length) {
+        tasks.push({
+          name: 'Can I Use Browser Support Data',
+          run: () => canIUseResearch(text, limit, signal)
+        });
+      }
+
+      if (isBrowserLibraryQuery(text)) {
+        tasks.push({
+          name: 'jsDelivr Public Package API',
+          run: () => jsDelivrPackageResearch(text, limit, signal)
+        });
+        if (isPackageSizeQuery(text)) {
+          tasks.push({
+            name: 'Bundlephobia API',
+            run: () => bundlephobiaResearch(text, limit, signal)
+          });
+        }
+      }
+
+      // 100 new keyless HTML/front-end endpoints, plus specialist browser,
+      // package-security and performance APIs. Only matching domains run.
+      tasks.push(...makeHtmlSpecialistTasks(text, depth, signal));
     }
 
     // Only validate markup when explicitly requested.
@@ -10191,6 +10786,12 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
           name: 'OSV.dev Vulnerability Database',
           run: () => osvVulnerabilityResearch(text, signal)
         });
+        if (/\b(?:npm|package\.json|package-lock|javascript|frontend|front-end|html|css)\b/i.test(text)) {
+          tasks.push({
+            name: 'OpenAdvisories Package Security API',
+            run: () => openAdvisoriesResearch(text, signal)
+          });
+        }
       }
 
       if (dependencies.length) {
@@ -10367,9 +10968,12 @@ const maxProvidersByDepth = {
   max: MAX_RESEARCH_APIS
 };
 
+const depthBudget = maxProvidersByDepth[depth] || 8;
+const focusedHtmlBudget = isBrowserLibraryQuery(text) ? (isPackageSizeQuery(text) ? 6 : 5) :
+  (isBrowserCompatibilityQuery(text) || canIUseFeatureIds(text).length ? 4 : 3);
 const maxProviders = Math.min(
   MAX_RESEARCH_APIS,
-  maxProvidersByDepth[depth] || 8
+  htmlCodingQuery ? Math.max(depthBudget, focusedHtmlBudget) : depthBudget
 );
 
 const selected = tasks.slice(0, maxProviders);
@@ -10862,7 +11466,7 @@ if (navigationTarget) window.setTimeout(renderConversation, 0);
   renderConversation();
   updateProviderLabels();
   console.info(
-    'NEXORA connector v13 ready. 207 public research APIs catalogued (100 additional to v10) with topic routing, shared fetch/caching/CORS handling and bounded concurrency. Free-only AI routes retained; persistent IndexedDB conversations, local memory and backup tools enabled.'
+    `NEXORA connector v15 ready. ${RESEARCH_APIS.length} catalogue entries; 100 new HTML/front-end API endpoints plus WPT, Mozilla Bugzilla, OpenAdvisories and PageSpeed adapters. Free/keyless research routes are topic-routed with shared caching/CORS handling. Free-only AI routes and existing storage/memory preserved.`
   );
 
 })(); // Close and execute the NEXORA connector
