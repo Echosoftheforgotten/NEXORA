@@ -1254,7 +1254,7 @@
             }
         </style>
     <script>
-/* NEXORA V14 — IndexedDB workspace + long-term memory storage.
+/* NEXORA V16 — IndexedDB workspace + account and daily-usage integration.
    Local-only storage. Browser quota/persistence remains browser-managed. */
 (function () {
   'use strict';
@@ -1603,7 +1603,7 @@
                                     </svg>
                                 </button>
                                 <input type="file" id="fileInput" hidden/>
-                                <button type="button" class="tool-btn labelled" id="toolsBtn" title="Tools (visual placeholder)">
+                                <button type="button" class="tool-btn labelled" id="toolsBtn" title="Open NEXORA tools">
                                     <svg viewBox="0 0 24 24">
                                         <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/>
                                         <circle cx="12" cy="12" r="4"/>
@@ -1621,7 +1621,7 @@
                             </div>
                         </div>
                     </div>
-                    <div class="composer-foot">NEXORA can make mistakes. Connect a model to enable real responses.</div>
+                    <div class="composer-foot">NEXORA can make mistakes. Responses depend on provider availability and your account usage.</div>
                 </div>
             </main>
         </div>
@@ -1690,6 +1690,7 @@
                         }
                         if (window.NEXORA_STORE) window.NEXORA_STORE.setChats(chats);
                         else localStorage.setItem(STORAGE_KEY, JSON.stringify(chats));
+                        if (window.NEXORA_CLOUD?.enabled) window.NEXORA_CLOUD.syncChats?.(chats);
                     } catch (error) {
                         console.warn('NEXORA could not save the workspace:', error);
                     }
@@ -2094,6 +2095,19 @@ try {
                     }
                 }
                 );
+                window.addEventListener('nexora:cloud-chats-updated', async () => {
+                    try {
+                        if (window.NEXORA_STORE) await window.NEXORA_STORE.ready;
+                        chats = window.NEXORA_STORE ? window.NEXORA_STORE.getChats() : [];
+                        if (!Array.isArray(chats)) chats = [];
+                        renderLists();
+                        const active = current();
+                        if (!active && chats.length) {
+                            const latest = [...chats].sort((a, b) => (Number(b.updated) || 0) - (Number(a.updated) || 0))[0];
+                            setActive(latest.id);
+                        } else renderActive();
+                    } catch (error) { console.warn('NEXORA cloud chat UI refresh:', error); }
+                });
                 load();
             }
             )();
@@ -2103,12 +2117,12 @@ try {
 <script>
 
 /*
-  NEXORA — unified local AI + public research connector (v15 · 315 API sources)
+  NEXORA — unified AI + public research connector (v16 · 315 API sources)
   INSTALL: keep the original app script, remove every older AI connector block, then paste this
   entire <script> block immediately before </body>, after the original UI script.
 
-  AI options: AI Horde offers anonymous free access without a key; optional
-  Gemini 3.1 Flash-Lite and OpenRouter Free routes use the user's own provider keys.
+  AI options: AI Horde offers anonymous access without a key; optional
+  Gemini 3.1 Flash-Lite and OpenRouter routes use the user's own provider keys.
   No paid model routes are enabled. Provider quotas and availability can change.
 
   Research APIs (no user API key): the existing public knowledge, scholarly,
@@ -2125,8 +2139,8 @@ try {
   IMPORTANT:
     - Puter.js was removed because Puter rejects file:// pages as an
       unsupported origin. This connector does not load or sign into Puter.
-    - No AI API is unlimited. Free quotas, models and regional availability
-      can change. Only free-tier model IDs are used by automatic fallback.
+    - No AI provider is unlimited. Provider quotas, model availability and regional access
+      can change. Automatic fallback is restricted to the approved model IDs.
     - API keys are stored in browser localStorage to persist across restarts. Keys remain
       visible to anyone with access to browser DevTools; this is for a private
       local prototype, not a public website.
@@ -2135,8 +2149,8 @@ try {
 (() => {
   'use strict';
 
-  if (window.__NEXORA_CONNECTOR_V15__) return;
-  window.__NEXORA_CONNECTOR_V15__ = true;
+  if (window.__NEXORA_CONNECTOR_V16__) return;
+  window.__NEXORA_CONNECTOR_V16__ = true;
 
   const $ = id => document.getElementById(id);
   const CHAT_KEY = 'my_ai_ui_chats_v1';
@@ -2817,10 +2831,10 @@ try {
 
   const codingWrap = document.createElement('label');
   codingWrap.className = 'nx-depth-wrap';
-  codingWrap.title = 'Use free coding models, with AI Horde as fallback.';
+  codingWrap.title = 'Use the dedicated coding route when it is available.';
   codingWrap.innerHTML = `
-    <span>Free Coding</span>
-    <select id="nexoraCodingMode" aria-label="Free coding mode">
+    <span>Coding mode</span>
+    <select id="nexoraCodingMode" aria-label="Coding mode">
       <option value="on">On</option>
       <option value="off">Off</option>
     </select>`;
@@ -2848,8 +2862,8 @@ try {
 
       showToast(
         enabled
-          ? 'Free Coding enabled · Particle-1 and Flint available.'
-          : 'Free Coding disabled.'
+          ? 'Coding mode enabled · Particle-1 and Flint available.'
+          : 'Coding mode disabled.'
       );
     });
   }
@@ -2859,7 +2873,7 @@ try {
   setupButton.type = 'button';
   setupButton.className = 'tool-btn labelled nx-setup-button';
   setupButton.textContent = 'AI setup';
-  setupButton.title = 'Choose an AI provider and configure your key';
+  setupButton.title = 'Choose an AI provider and configure your connection';
   if (toolsArea && !document.querySelector('.nx-setup-button')) toolsArea.appendChild(setupButton);
 
   // Stop button.
@@ -3936,9 +3950,9 @@ updateNexoraVoiceToggle();
   const statusPill = document.querySelector('.status-pill');
   const modelLabel = document.querySelector('.model-label');
   const composerFoot = document.querySelector('.composer-foot');
-  if (modelLabel) modelLabel.textContent = 'NEXORA · AI setup required';
+  if (modelLabel) modelLabel.textContent = 'NEXORA';
   if (composerFoot) composerFoot.textContent =
-    'Free AI only · Dedicated coding models · No paid model routes enabled. Free services may have queues and usage limits.';
+    'Your daily NEXORA usage is managed by your account. Provider availability may vary.';
 
   function currentProvider() {
     try {
@@ -4014,7 +4028,7 @@ updateNexoraVoiceToggle();
         if (!target) return { ok: false, message: 'The key was accepted, but the configured Gemini model metadata was not returned.' };
         if (Array.isArray(target.supportedGenerationMethods) && !target.supportedGenerationMethods.includes('generateContent')) return { ok: false, message: 'The key works, but the configured Gemini model does not list generateContent support.' };
       }
-      return { ok: true, detail: provider === 'aihorde' ? `Connected as ${data.username || 'AI Horde user'}` : provider === 'openrouter' ? 'OpenRouter key accepted; NEXORA still uses only free model IDs.' : 'Gemini key accepted; billing status cannot be checked by NEXORA.' };
+      return { ok: true, detail: provider === 'aihorde' ? `Connected as ${data.username || 'AI Horde user'}` : provider === 'openrouter' ? 'OpenRouter key accepted; configured model routing is active.' : 'Gemini key accepted; billing status cannot be checked by NEXORA.' };
     } catch (error) {
       const message = error?.name === 'AbortError' ? 'Connection check timed out.' : 'Could not reach the provider from this browser. Check your connection and CORS/browser extensions, then try again.';
       return { ok: false, message };
@@ -4023,20 +4037,20 @@ updateNexoraVoiceToggle();
 
 const PROVIDERS = {
   openrouter: {
-    label: 'OpenRouter · Free Models Only',
-    free: '$0 models · rate limits apply',
+    label: 'OpenRouter',
+    description: 'Provider availability and rate limits apply',
     url: 'https://openrouter.ai/settings/keys'
   },
 
   gemini: {
-    label: 'Gemini 3.1 Flash-Lite · Free Tier Only',
-    free: 'Free-tier project only · no billing account',
+    label: 'Gemini 3.1 Flash-Lite',
+    description: 'Provider billing and usage terms apply',
     url: 'https://aistudio.google.com/app/apikey'
   },
 
   aihorde: {
-    label: 'AI Horde · Free AI',
-    free: 'Personal key optional · anonymous access available',
+    label: 'AI Horde',
+    description: 'Personal key optional · anonymous access available',
     url: 'https://aihorde.net/'
   }
 };
@@ -4044,7 +4058,7 @@ const PROVIDERS = {
 function configuredProviders() {
   const keys = readApiKeys();
 
-  // Try configured free-tier providers first, then anonymous AI Horde.
+  // Try configured providers first, then anonymous AI Horde.
   const cloud = Object.keys(PROVIDERS).filter(id =>
     id !== 'aihorde' && Boolean(String(keys[id] || '').trim())
   );
@@ -4466,6 +4480,9 @@ function saveChat(chats, chat) {
     };
 
     writeChats(latestChats);
+    if (window.NEXORA_CLOUD?.enabled) {
+      window.NEXORA_CLOUD.syncChats?.(latestChats);
+    }
 }
 
   function safeSourceUrl(value) {
@@ -4665,22 +4682,22 @@ function setBusy(value) {
     modal.style.overflowY = 'auto';
 
     modal.innerHTML = `
-      <h2>NEXORA · Free AI setup</h2>
+      <h2>NEXORA · AI setup</h2>
 
       <p class="nx-modal-note">
-        NEXORA uses its existing free-only model routes. No paid model IDs are enabled. Newly changed keys are checked before saving.
+        Choose how NEXORA connects to an AI provider. Newly changed keys are checked before saving.
       </p>
       <p class="nx-modal-note" style="border-left:3px solid #b98265;padding-left:10px">
-        API keys are saved in this browser's local storage so they survive restarts. This is not encrypted secret storage: anyone who can access this browser profile, DevTools or a privileged extension may be able to read them. Do not use this standalone HTML as a public shared website, and never share a copy containing your keys.
+        API keys are saved in this browser's local storage so they survive restarts. This is not encrypted secret storage: anyone who can access this browser profile, DevTools or a privileged extension may be able to read them. Never place a shared owner secret or server credential here. Only enter provider keys that you personally control and are comfortable storing in this browser profile.
       </p>
 
       <div class="nx-field">
         <label for="nxProvider">AI mode</label>
         <select id="nxProvider">
-          <option value="auto">Auto · Free AI routing</option>
-          <option value="aihorde">AI Horde · Free AI</option>
-          <option value="openrouter">OpenRouter · Free Models Only</option>
-          <option value="gemini">Gemini 3.1 Flash-Lite · Free Tier Only</option>
+          <option value="auto">Auto routing</option>
+          <option value="aihorde">AI Horde</option>
+          <option value="openrouter">OpenRouter</option>
+          <option value="gemini">Gemini 3.1 Flash-Lite</option>
         </select>
       </div>
 
@@ -4700,7 +4717,7 @@ function setBusy(value) {
           style="align-self:flex-start;padding:6px 10px;border:1px solid var(--line,#ddd);border-radius:8px;background:var(--panel,#fff);color:var(--text,#333);cursor:pointer"
         >Show key</button>
         <div class="nx-modal-note">
-          Enter your AI Horde API key to use your account. Leave it blank for anonymous free access.
+          Enter your AI Horde API key to use your account. Leave it blank to use anonymous access.
         </div>
       </div>
 
@@ -4712,11 +4729,11 @@ function setBusy(value) {
           autocomplete="off"
           spellcheck="false"
           value="${escapeAttribute(keys.openrouter || '')}"
-          placeholder="Optional free-model API key"
+          placeholder="Optional API key"
         />
         <div class="nx-modal-note">
           <a class="nx-inline-link" href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">OpenRouter API keys</a>
-          · NEXORA is restricted to free model IDs only.
+          · NEXORA uses its configured model selection.
         </div>
       </div>
 
@@ -4732,20 +4749,20 @@ function setBusy(value) {
         />
         <div class="nx-modal-note">
           <a class="nx-inline-link" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get a Gemini API key</a>
-          · Fixed model: <code>gemini-3.1-flash-lite</code> (free-tier model).
+          · Selected model: <code>gemini-3.1-flash-lite</code>. This option requires a project without Google Cloud Billing linked.
         </div>
         <label style="display:flex;align-items:flex-start;gap:8px;font-weight:500;line-height:1.45">
           <input id="nxGeminiFreeConfirm" type="checkbox" style="width:auto;margin-top:2px;flex:none" />
-          I confirm this key belongs to a Google AI Studio project with no Google Cloud Billing account linked.
+          I confirm this Google AI Studio project has no Google Cloud Billing account linked.
         </label>
       </div>
 
       <p class="nx-modal-note">
-        IMPORTANT: Google only guarantees $0 usage on its Free tier. Do not link Cloud Billing to the Gemini project. NEXORA cannot inspect a key's billing status. Google states that Free-tier content may be used to improve its products. If you cannot confirm the project is unbilled, leave the Gemini key blank.
+        Gemini requests may be subject to your Google account's billing and usage settings. NEXORA cannot inspect billing status. Check your project settings before connecting a key, and do not add a key connected to billing unless you intend to use that billing arrangement.
       </p>
 
       <p class="nx-modal-note">
-        Coding requests use Particle-1 (free), then Flint (free). AI Horde uses your saved API key when supplied, otherwise it uses anonymous access. Auto mode tries configured free providers first and AI Horde last. All providers have usage limits and may be unavailable.
+        Coding requests can use Particle-1, then Flint. AI Horde uses your saved key when supplied, otherwise it uses anonymous access. Auto mode tries configured providers in its existing order. Provider availability and rate limits may vary.
       </p>
 
       <div class="nx-modal-actions">
@@ -4820,7 +4837,7 @@ function setBusy(value) {
       };
       const geminiConfirmed = $('nxGeminiFreeConfirm').checked;
       if (nextKeys.gemini && !geminiConfirmed) { showToast('Confirm this Gemini project has no Google Cloud Billing linked, or remove the Gemini key.'); return; }
-      if (nextProvider === 'gemini' && !nextKeys.gemini) { showToast('Add a Gemini API key from an unbilled Free-tier project first.'); return; }
+      if (nextProvider === 'gemini' && !nextKeys.gemini) { showToast('Add a Gemini API key from a Google AI Studio project without Cloud Billing linked.'); return; }
       if (nextProvider === 'openrouter' && !nextKeys.openrouter) { showToast('Add an OpenRouter API key first, or choose Auto mode.'); return; }
 
       const changed = ['aihorde', 'openrouter', 'gemini'].filter(id => nextKeys[id] && nextKeys[id] !== String(existing[id] || ''));
@@ -4844,12 +4861,12 @@ function setBusy(value) {
         showToast(!keysPersisted
           ? 'AI settings are active for this session, but browser storage prevented saving keys across restarts.'
           : nextProvider === 'aihorde'
-            ? 'AI Horde selected · free access; anonymous use remains available.'
+            ? 'AI Horde selected · anonymous access remains available.'
             : nextProvider === 'openrouter'
-              ? 'OpenRouter selected · free model IDs only; key saved on this device.'
+              ? 'OpenRouter selected · key saved on this device.'
               : nextProvider === 'gemini'
                 ? 'Gemini selected · configured model only; key saved on this device.'
-                : 'Auto mode saved · configured free providers first, AI Horde fallback.');
+                : 'Auto mode saved · configured providers first, AI Horde fallback.');
       } finally {
         button.disabled = false;
         button.textContent = oldLabel;
@@ -5034,6 +5051,17 @@ function updateProviderLabels() {
     });
 const data = await readJsonResponse(response, 'Google Gemini');
 const candidate = data?.candidates?.[0];
+const geminiUsage = data?.usageMetadata;
+if (geminiUsage) {
+  const accumulator = window.__NEXORA_USAGE_ACCUMULATOR || (window.__NEXORA_USAGE_ACCUMULATOR = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reported: false });
+  const prompt = Number(geminiUsage.promptTokenCount || 0);
+  const completion = Number(geminiUsage.candidatesTokenCount || 0);
+  const total = Number(geminiUsage.totalTokenCount || (prompt + completion));
+  accumulator.prompt_tokens += prompt;
+  accumulator.completion_tokens += completion;
+  accumulator.total_tokens += total;
+  accumulator.reported = true;
+}
 
 const answer = (candidate?.content?.parts || [])
   .map(p => p.text || '')
@@ -5074,10 +5102,10 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       model: selectedModel,
       label:
         selectedModel === 'particle-ai/particle-1:free'
-          ? 'Particle-1 · Free Coding'
+          ? 'Particle-1 · Coding'
           : selectedModel === 'recursive/flint-v1.0:free'
-            ? 'Flint · Free Coding'
-            : 'OpenRouter Free'
+            ? 'Flint · Coding'
+            : 'OpenRouter'
     }
   };
 
@@ -5433,10 +5461,22 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       throw new Error(`${cfg.label} returned an empty response.`);
     }
 
+    const usage = data?.usage || null;
+    if (usage) {
+      const accumulator = window.__NEXORA_USAGE_ACCUMULATOR || (window.__NEXORA_USAGE_ACCUMULATOR = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reported: false });
+      const prompt = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0) || 0;
+      const completion = Number(usage.completion_tokens ?? usage.output_tokens ?? 0) || 0;
+      const total = Number(usage.total_tokens ?? usage.totalTokens ?? (prompt + completion)) || 0;
+      accumulator.prompt_tokens += prompt;
+      accumulator.completion_tokens += completion;
+      accumulator.total_tokens += total || (prompt + completion);
+      accumulator.reported = true;
+    }
+
     return {
       text: answer,
       finishReason: choice?.finish_reason || 'stop',
-      usage: data?.usage || null,
+      usage,
       model: data?.model || cfg.model
     };
   }
@@ -5599,12 +5639,12 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
   function friendlyProviderError(error) {
     const raw = String(error?.message || error || 'Unknown AI provider error');
     const lower = raw.toLowerCase();
-    if (/402|payment required|insufficient_funds|insufficient balance|no credits/.test(lower)) return `A provider rejected the request with a payment/credit error: ${raw.slice(0, 220)}. Check that provider's free-tier account or use another free provider.`;
-    if (/KudosUpfront|insufficient kudos|free output allowance|max_kudos_exceeded/.test(raw)) return `AI Horde refused this request because its current free input/output allowance is too small: ${raw.slice(0, 220)}. NEXORA has already tried a smaller prompt/output budget.`;
+    if (/402|payment required|insufficient_funds|insufficient balance|no credits/.test(lower)) return `A provider rejected the request with a payment or credit error: ${raw.slice(0, 220)}. Check that provider's account settings or select another configured provider.`;
+    if (/KudosUpfront|insufficient kudos|free output allowance|max_kudos_exceeded/.test(raw)) return `AI Horde refused this request because its current anonymous input/output allowance is too small: ${raw.slice(0, 220)}. NEXORA has already tried a smaller prompt/output budget.`;
     if (/TimeoutIP|ip.*timeout/.test(raw)) return `AI Horde temporarily refused requests from this network address: ${raw.slice(0, 220)}. This is a service-side cooldown, not a prompt or JavaScript error.`;
-    if (/NoEligibleWorker|no_eligible_worker|no online chat workers/i.test(raw)) return `AI Horde has no currently eligible online worker for this request: ${raw.slice(0, 220)}. Try again later or select another configured free provider.`;
+    if (/NoEligibleWorker|no_eligible_worker|no online chat workers/i.test(raw)) return `AI Horde has no currently eligible online worker for this request: ${raw.slice(0, 220)}. Try again later or select another configured provider.`;
     if (/PromptExceedsContext|no_worker_supports_limit|context length/i.test(raw)) return `The AI Horde model's context window was exceeded: ${raw.slice(0, 220)}. NEXORA now trims old conversation context and calculates the output budget dynamically.`;
-    if (/429|rate.?limit|too many requests|resource_exhausted|quota/.test(lower)) return `A provider's free quota or rate limit was reached: ${raw.slice(0, 220)}. Automatic mode will try another configured provider; otherwise wait for the limit to reset.`;
+    if (/429|rate.?limit|too many requests|resource_exhausted|quota/.test(lower)) return `A provider quota or rate limit was reached: ${raw.slice(0, 220)}. Automatic mode will try another configured provider; otherwise wait and retry.`;
     if (/401|403|api.?key|unauthorized|permission/.test(lower)) return `A provider rejected its API key or permissions: ${raw.slice(0, 220)}. Check the key in AI setup.`;
     if (/failed to fetch|networkerror|load failed|network request failed|cors/.test(lower)) return 'The browser could not read the AI provider response. This may be a network or CORS restriction. Puter was removed, but some providers still reject file:// pages; open the HTML from http://localhost if this continues.';
     return `AI connection failed: ${raw.slice(0, 300)}`;
@@ -5632,6 +5672,7 @@ function isCodingRequest(text) {
 }
 
 async function askAI(messages, parentSignal) {
+  window.__NEXORA_USAGE_ACCUMULATOR = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reported: false };
   const timed = requestSignal(parentSignal, 480000);
 
   try {
@@ -5721,22 +5762,22 @@ OUTPUT AND VERIFICATION:
 
     const routes = [];
 
-    // Dedicated free coding models.
+    // Dedicated coding models.
     if (useCodingRoute && allowOpenRouter) {
       routes.push({
         provider: 'openrouter',
         model: 'particle-ai/particle-1:free',
-        label: 'Particle-1 · Free Coding'
+        label: 'Particle-1 · Coding'
       });
 
       routes.push({
         provider: 'openrouter',
         model: 'recursive/flint-v1.0:free',
-        label: 'Flint · Free Coding'
+        label: 'Flint · Coding'
       });
     }
 
-    // Free-only fallback routing.
+    // Existing fallback routing.
     for (const provider of available) {
       if (provider === 'openrouter') {
         if (useCodingRoute && allowOpenRouter) continue;
@@ -5744,7 +5785,7 @@ OUTPUT AND VERIFICATION:
         routes.push({
           provider: 'openrouter',
           model: 'openrouter/free',
-          label: 'OpenRouter Free'
+          label: 'OpenRouter'
         });
 
         continue;
@@ -11105,7 +11146,14 @@ async function sendMessage() {
     const file = $('fileInput')?.files?.[0] || null;
     if (!typedText && !file) return;
 
-// No API-key gate. AI Horde provides the default anonymous chat route.
+    // When the cloud account system is configured, require a verified account
+    // and a successful server-side daily-usage check before doing research or AI work.
+    if (window.NEXORA_CLOUD?.enabled) {
+      const canContinue = await window.NEXORA_CLOUD.ensureChatAccess();
+      if (!canContinue) return;
+    }
+
+// AI provider authentication remains controlled by the existing AI setup panel.
 
     let { chats, chat } = activeChat();
     if (!chat) {
@@ -11164,6 +11212,7 @@ $('removeAttachment')?.click();
     activeRequest = new AbortController();
     const signal = activeRequest.signal;
     setBusy(true);
+    let nexoraUsageReservation = null;
     working = {
       chatId: chat.id,
       text: 'Preparing your response…',
@@ -11289,7 +11338,7 @@ $('removeAttachment')?.click();
         'When research context contains [S1], [S2], etc., cite factual claims with those labels. Only cite source labels that are present. Never invent sources, search results, quotations, or current facts.',
         'If no research was performed, do not imply that you browsed or verified current information.',
         'MEDICAL EDUCATION LOOKUP RULE: For medical quizzes, clinical multiple-choice questions and cardiology exam questions, use supplied PubMed and Europe PMC results before answering. Match evidence to each question rather than relying on a loosely related paper. Prefer systematic reviews, clinical guidelines and authoritative consensus statements when retrieved. Distinguish established exam facts from areas where practice or evidence varies. Cite only supplied source labels and say when the retrieved papers do not directly verify an answer. Keep the response educational; do not present quiz explanations as a diagnosis or treatment plan for a real patient.',
-        'The application JavaScript performs public research API requests before calling you. You do not make those HTTP requests yourself. Use the RESEARCH SOURCE STATUS supplied in the user message to report which sources succeeded, returned no results, or failed. Never claim the application cannot perform live research when those diagnostics are present.',
+        'The application performs public research API requests before calling you. Use the RESEARCH SOURCE STATUS supplied in the user message to report which sources succeeded, returned no results, or failed. Never claim the application cannot perform live research when those diagnostics are present.',
 
         `LORE ACCURACY AND SOURCE DISCIPLINE:
 
@@ -11385,8 +11434,24 @@ const messages = [
   }
 ];
 
+      if (window.NEXORA_CLOUD?.enabled) {
+        // Reserve an estimate before calling a provider. The backend owns the
+        // authoritative counter; the browser never receives the token balance.
+        nexoraUsageReservation = await window.NEXORA_CLOUD.reserveUsage(messages);
+      }
+      window.__NEXORA_USAGE_ACCUMULATOR = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0, reported: false };
       const answer = await askAI(messages, signal);
-      if (requestId !== requestSequence) return;
+      if (requestId !== requestSequence) {
+        if (nexoraUsageReservation && window.NEXORA_CLOUD?.enabled) {
+          try { await window.NEXORA_CLOUD.releaseUsage(nexoraUsageReservation); } catch (_) {}
+          nexoraUsageReservation = null;
+        }
+        return;
+      }
+      if (nexoraUsageReservation) {
+        await window.NEXORA_CLOUD.settleUsage(nexoraUsageReservation, messages, answer, window.__NEXORA_USAGE_ACCUMULATOR);
+        nexoraUsageReservation = null;
+      }
 chat.messages.push({
   role: 'assistant',
   text: answer,
@@ -11401,11 +11466,17 @@ if (voiceReadEnabled) {
   speakNexoraResponse(answer);
 }
     } catch (error) {
+      if (nexoraUsageReservation && window.NEXORA_CLOUD?.enabled) {
+        try { await window.NEXORA_CLOUD.releaseUsage(nexoraUsageReservation); }
+        catch (releaseError) { console.warn('NEXORA usage reservation release failed:', releaseError); }
+        nexoraUsageReservation = null;
+      }
       if (requestId !== requestSequence) return;
       const wasStopped = signal.aborted || error?.name === 'AbortError';
+      const quotaError = /daily NEXORA (?:usage limit|allowance)/i.test(String(error?.message || error));
       chat.messages.push({
         role: 'assistant',
-        text: wasStopped ? 'I stopped that request.' : friendlyProviderError(error),
+        text: wasStopped ? 'I stopped that request.' : quotaError ? 'Your daily NEXORA allowance is used. It will reset tomorrow.' : friendlyProviderError(error),
         sources: [], at: Date.now()
       });
       saveChat(chats, chat);
@@ -11463,14 +11534,434 @@ if (navigationTarget) window.setTimeout(renderConversation, 0);
 
   // Ensure the full IndexedDB workspace is hydrated before rendering saved conversations.
   STORAGE_READY.then(() => { renderConversation(); updateProviderLabels(); }).catch(error => console.warn('NEXORA storage hydration:', error));
+  window.addEventListener('nexora:cloud-chats-updated', () => { renderConversation(); });
   renderConversation();
   updateProviderLabels();
   console.info(
-    `NEXORA connector v15 ready. ${RESEARCH_APIS.length} catalogue entries; 100 new HTML/front-end API endpoints plus WPT, Mozilla Bugzilla, OpenAdvisories and PageSpeed adapters. Free/keyless research routes are topic-routed with shared caching/CORS handling. Free-only AI routes and existing storage/memory preserved.`
+    `NEXORA connector v16 ready. ${RESEARCH_APIS.length} catalogue entries; 100 new HTML/front-end API endpoints plus WPT, Mozilla Bugzilla, OpenAdvisories and PageSpeed adapters. Public research routes are topic-routed with shared caching/CORS handling. Existing provider routes and storage/memory are preserved; account and daily-usage integration is available when the cloud backend is configured.`
   );
 
 })(); // Close and execute the NEXORA connector
 
 </script>
+<style id="nexora-v16-account-style">
+  .nx-usage-card{border:1px solid var(--line);border-radius:12px;padding:11px 10px;margin:0 4px 9px;background:rgba(255,254,250,.56)}
+  body.dark .nx-usage-card{background:rgba(255,255,255,.035)}
+  .nx-usage-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;color:var(--muted);margin-bottom:8px}
+  .nx-usage-remaining{font-size:12px;font-weight:750;color:var(--text)}
+  .nx-usage-track{height:6px;border-radius:99px;background:var(--hover);overflow:hidden}
+  .nx-usage-fill{height:100%;width:100%;background:#5b9277;border-radius:99px;transition:width .2s}
+  .nx-usage-note{font-size:9px;color:var(--muted);margin-top:7px;line-height:1.4}
+  .nx-account-badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:3px 7px;font-size:9px;font-weight:700;color:var(--muted);margin-left:6px}
+  .nx-auth-tabs{display:flex;gap:6px;padding:4px;background:var(--panel-2);border-radius:10px;margin:12px 0 15px}
+  .nx-auth-tabs button{flex:1;border:0;border-radius:7px;padding:8px;background:transparent;color:var(--muted);font-size:11px;cursor:pointer}
+  .nx-auth-tabs button.active{background:var(--panel);color:var(--text);box-shadow:0 1px 4px rgba(0,0,0,.08);font-weight:700}
+  .nx-auth-help{font-size:10px;line-height:1.5;color:var(--muted);margin:7px 0}
+  .nx-auth-error{display:none;padding:9px 10px;border:1px solid #d9a7a0;background:rgba(180,75,65,.07);color:#a3483e;border-radius:9px;font-size:10px;line-height:1.45;margin:10px 0}
+  .nx-auth-error.show{display:block}
+  .nx-account-action{height:34px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text);font-size:10px;cursor:pointer}
+  .nx-account-action.primary{background:var(--text);color:var(--panel);border-color:var(--text)}
+  .nx-account-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:14px}
+  @media(max-width:760px){.nx-usage-card{margin-bottom:7px}}
+</style>
+<script id="nexora-v16-account-system">
+(() => {
+  'use strict';
+  if (window.__NEXORA_V16_ACCOUNT__) return;
+  window.__NEXORA_V16_ACCOUNT__ = true;
+
+  // Fill these two public values after creating the Supabase project.
+  // The publishable/anon key is designed for browser use with RLS enabled.
+  // NEVER put a Supabase secret/service-role key in this HTML file.
+  const CONFIG = window.NEXORA_CLOUD_CONFIG || {
+    supabaseUrl: 'https://awmtfgpxktudkxkgofpq.supabase.co',
+    publishableKey: 'sb_publishable_3HQXgGDsdXjXsWqwJ4rRrQ_px5cARGe',
+    functionName: 'nexora-usage'
+  };
+  const configured = /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(String(CONFIG.supabaseUrl || '').trim()) &&
+    String(CONFIG.publishableKey || '').length > 20 &&
+    !/YOUR_PROJECT|YOUR_SUPABASE|REPLACE_ME/i.test(String(CONFIG.publishableKey));
+  const AUTH_KEY = 'nexora_auth_session_v1';
+  const $ = id => document.getElementById(id);
+  const accountButton = $('accountBtn');
+  const modal = $('modal');
+  const backdrop = $('modalBackdrop');
+  let session = readSession();
+  let profile = null;
+  let usage = null;
+  let syncTimer = null;
+  let lastWorkspaceSync = 0;
+  let authBusy = false;
+
+  function readSession() {
+    try { return JSON.parse(localStorage.getItem(AUTH_KEY) || 'null'); }
+    catch (_) { return null; }
+  }
+  function saveSession(payload) {
+    if (!payload?.access_token || !payload?.refresh_token) throw new Error('The authentication service returned an incomplete session.');
+    session = {
+      access_token: payload.access_token,
+      refresh_token: payload.refresh_token,
+      token_type: payload.token_type || 'bearer',
+      user_id: payload.user?.id || session?.user_id || null,
+      expires_at: Date.now() + (Number(payload.expires_in || 3600) * 1000)
+    };
+    localStorage.setItem(AUTH_KEY, JSON.stringify(session));
+  }
+  function clearSession() {
+    session = null; profile = null; usage = null;
+    try { localStorage.removeItem(AUTH_KEY); } catch (_) {}
+    renderAccount();
+  }
+  function safeText(value) { return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+  function todayISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+  function localTimezone() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (_) { return 'UTC'; } }
+  function showToast(message) {
+    const toast = $('toast'); if (!toast) return;
+    toast.textContent = message; toast.classList.add('show');
+    clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove('show'), 3600);
+  }
+  function setModal(html) {
+    if (!modal || !backdrop) return;
+    modal.style.maxHeight = '88vh'; modal.style.overflowY = 'auto';
+    modal.innerHTML = html; backdrop.classList.add('open');
+  }
+  async function authRequest(path, body, method = 'POST') {
+    const response = await fetch(`${CONFIG.supabaseUrl}/auth/v1/${path}`, {
+      method,
+      headers: { apikey: CONFIG.publishableKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: 'no-store'
+    });
+    let data = {}; try { data = await response.json(); } catch (_) {}
+    if (!response.ok) throw new Error(data.msg || data.message || data.error_description || data.error || `Authentication failed (HTTP ${response.status}).`);
+    return data;
+  }
+  async function freshSession() {
+    if (!configured) throw new Error('Cloud accounts have not been configured yet.');
+    if (!session?.access_token) return null;
+    if (Number(session.expires_at || 0) > Date.now() + 90000) return session;
+    if (!session.refresh_token) { clearSession(); return null; }
+    try {
+      const refreshed = await authRequest('token?grant_type=refresh_token', { refresh_token: session.refresh_token });
+      saveSession(refreshed); return session;
+    } catch (error) {
+      clearSession(); throw new Error('Your session expired. Please sign in again.');
+    }
+  }
+  async function authUser() {
+    await freshSession();
+    if (!session?.access_token) return null;
+    const response = await fetch(`${CONFIG.supabaseUrl}/auth/v1/user`, {
+      headers: { apikey: CONFIG.publishableKey, Authorization: `Bearer ${session.access_token}`, Accept: 'application/json' },
+      cache: 'no-store'
+    });
+    let data = {}; try { data = await response.json(); } catch (_) {}
+    if (!response.ok) { clearSession(); return null; }
+    return data;
+  }
+  async function cloudCall(payload) {
+    await freshSession();
+    if (!session?.access_token) throw new Error('Sign in to use NEXORA accounts.');
+    const response = await fetch(`${CONFIG.supabaseUrl}/functions/v1/${CONFIG.functionName || 'nexora-usage'}`, {
+      method: 'POST',
+      headers: {
+        apikey: CONFIG.publishableKey,
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json', Accept: 'application/json'
+      },
+      body: JSON.stringify(payload), cache: 'no-store'
+    });
+    let data = {}; try { data = await response.json(); } catch (_) {}
+    if (response.status === 429 && payload?.action === 'reserve') return data;
+    if (!response.ok) throw new Error(data.error || data.message || `NEXORA account service failed (HTTP ${response.status}).`);
+    return data;
+  }
+  function renderAccount() {
+    if (!accountButton) return;
+    const avatar = accountButton.querySelector('.avatar');
+    const name = accountButton.querySelector('.account-name');
+    const sub = accountButton.querySelector('.account-sub');
+    const username = profile?.username || '';
+    if (avatar) avatar.textContent = username ? username.slice(0, 1).toUpperCase() : 'N';
+    if (name) name.textContent = username || (configured ? 'Sign in to NEXORA' : 'NEXORA account');
+    if (sub) sub.textContent = profile?.role === 'owner' ? 'Owner account · Unlimited usage' : profile ? 'Public account · Daily allowance' : configured ? 'Sign in or create an account' : 'Cloud account setup pending';
+    const card = $('nxUsageCard');
+    if (!card) return;
+    const remaining = $('nxUsageRemaining');
+    const fill = $('nxUsageFill');
+    const note = $('nxUsageNote');
+    if (profile?.role === 'owner') {
+      if (remaining) remaining.textContent = 'Unlimited usage';
+      if (fill) { fill.style.width = '100%'; fill.style.background = '#5b9277'; }
+      if (note) note.textContent = 'Owner account';
+    } else if (usage && Number.isFinite(Number(usage.remaining_percent))) {
+      const percent = Math.max(0, Math.min(100, Number(usage.remaining_percent)));
+      if (remaining) remaining.textContent = `${percent}% remaining`;
+      if (fill) { fill.style.width = `${100 - percent}%`; fill.style.background = percent <= 10 ? '#b95d52' : percent <= 20 ? '#c28a53' : '#5b9277'; }
+      if (note) note.textContent = percent === 0 ? 'Daily allowance used · resets tomorrow' : 'Daily usage · resets every day';
+    } else if (profile) {
+      if (remaining) remaining.textContent = 'Checking usage…';
+      if (fill) fill.style.width = '0%';
+      if (note) note.textContent = 'Usage is verified securely';
+    } else if (configured) {
+      if (remaining) remaining.textContent = 'Sign in to view usage';
+      if (fill) fill.style.width = '0%';
+      if (note) note.textContent = 'Daily allowance for public accounts';
+    } else {
+      if (remaining) remaining.textContent = 'Setup required';
+      if (fill) fill.style.width = '0%';
+      if (note) note.textContent = 'Connect the account backend to enable public limits';
+    }
+  }
+  function ensureUsageCard() {
+    if (!accountButton || $('nxUsageCard')) return;
+    const card = document.createElement('div');
+    card.className = 'nx-usage-card'; card.id = 'nxUsageCard';
+    card.innerHTML = '<div class="nx-usage-head"><span>Daily usage</span><strong class="nx-usage-remaining" id="nxUsageRemaining">Setup required</strong></div><div class="nx-usage-track" aria-hidden="true"><div class="nx-usage-fill" id="nxUsageFill"></div></div><div class="nx-usage-note" id="nxUsageNote">Connect the account backend to enable public limits</div>';
+    accountButton.parentElement.insertBefore(card, accountButton);
+  }
+  function setAuthError(message) {
+    const node = $('nxAuthError'); if (!node) return;
+    node.textContent = String(message || 'Something went wrong.'); node.classList.add('show');
+  }
+  function authModal(mode = 'signin', message = '') {
+    if (!configured) {
+      setModal(`<h2>NEXORA account</h2><p>Public accounts and daily usage are ready in this build, but the cloud project still needs to be connected.</p><div class="nx-auth-error show">Add your Supabase project URL and publishable key to <code>NEXORA_CLOUD_CONFIG</code>, then deploy the included database migration and Edge Function. Never put a secret or service-role key in this HTML file.</div><p class="nx-auth-help">The app can continue in local preview mode until the backend is configured. Public sign-in and quota enforcement will activate only after setup.</p><div class="nx-modal-actions"><button type="button" data-close>Close</button></div>`);
+      return;
+    }
+    const isSignup = mode === 'signup';
+    setModal(`<h2>${isSignup ? 'Create your NEXORA account' : 'Welcome back'}</h2><p>${isSignup ? 'Choose a username and secure your personal NEXORA account.' : 'Sign in to access your account and daily usage.'}</p>
+      <div class="nx-auth-tabs"><button type="button" id="nxSignInTab" class="${!isSignup ? 'active' : ''}">Sign in</button><button type="button" id="nxSignUpTab" class="${isSignup ? 'active' : ''}">Create account</button></div>
+      <div id="nxAuthError" class="nx-auth-error ${message ? 'show' : ''}">${safeText(message)}</div>
+      ${isSignup ? `<div class="nx-field"><label for="nxUsername">Username</label><input id="nxUsername" maxlength="24" autocomplete="username" placeholder="3–24 letters, numbers or underscores"></div>` : ''}
+      <div class="nx-field"><label for="nxEmail">Email address</label><input id="nxEmail" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" required></div>
+      <div class="nx-field"><label for="nxPassword">Password</label><input id="nxPassword" type="password" minlength="8" autocomplete="${isSignup ? 'new-password' : 'current-password'}" placeholder="At least 8 characters" required></div>
+      ${isSignup ? `<div class="nx-field"><label for="nxDob">Date of birth</label><input id="nxDob" type="date" max="${todayISO()}" min="1900-01-01" required><p class="nx-auth-help">Your date of birth is private account information. It is not shown on your profile.</p></div>` : `<p class="nx-auth-help">Email verification is required before account usage is enabled.</p>`}
+      <div class="nx-modal-actions"><button type="button" data-close>Close</button><button type="button" class="nx-primary" id="nxAuthSubmit">${isSignup ? 'Create account' : 'Sign in'}</button></div>
+      ${!isSignup ? `<div style="margin-top:10px;text-align:right"><button type="button" id="nxForgotPassword" class="nx-inline-link" style="border:0;background:none;cursor:pointer;font-size:10px">Forgot password?</button></div>` : `<p class="nx-auth-help">By creating an account, you agree to use NEXORA responsibly and to the service's privacy notice.</p>`}`);
+    $('nxSignInTab').onclick = () => authModal('signin');
+    $('nxSignUpTab').onclick = () => authModal('signup');
+    $('nxAuthSubmit').onclick = () => isSignup ? doSignUp() : doSignIn();
+    $('nxPassword').addEventListener('keydown', e => { if (e.key === 'Enter') $('nxAuthSubmit').click(); });
+    if (!isSignup) $('nxForgotPassword').onclick = doPasswordReset;
+  }
+  async function doSignUp() {
+    if (authBusy) return;
+    const username = $('nxUsername')?.value.trim() || '';
+    const email = $('nxEmail')?.value.trim() || '';
+    const password = $('nxPassword')?.value || '';
+    const dob = $('nxDob')?.value || '';
+    if (!/^[A-Za-z0-9_]{3,24}$/.test(username)) return setAuthError('Username must be 3–24 characters and contain only letters, numbers or underscores.');
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return setAuthError('Enter a valid email address.');
+    if (password.length < 8) return setAuthError('Use a password with at least 8 characters.');
+    if (!dob || dob > todayISO() || dob < '1900-01-01') return setAuthError('Enter a valid date of birth.');
+    const button = $('nxAuthSubmit'); authBusy = true; button.disabled = true; button.textContent = 'Creating…';
+    try {
+      const redirect = `${location.origin}${location.pathname}`;
+      const data = await authRequest(`signup?redirect_to=${encodeURIComponent(redirect)}`, {
+        email, password,
+        data: { username, date_of_birth: dob, timezone: localTimezone() }
+      });
+      if (data.access_token && data.refresh_token) {
+        saveSession(data); await loadProfileAndUsage();
+        backdrop.classList.remove('open'); showToast('NEXORA account created.');
+      } else {
+        authModal('signin', 'Check your email for the verification link. Verify your address, then sign in.');
+      }
+    } catch (error) { setAuthError(error.message); }
+    finally { authBusy = false; const current = $('nxAuthSubmit'); if (current) { current.disabled = false; current.textContent = 'Create account'; } }
+  }
+  async function doSignIn() {
+    if (authBusy) return;
+    const email = $('nxEmail')?.value.trim() || '';
+    const password = $('nxPassword')?.value || '';
+    if (!email || !password) return setAuthError('Enter your email address and password.');
+    const button = $('nxAuthSubmit'); authBusy = true; button.disabled = true; button.textContent = 'Signing in…';
+    try {
+      const data = await authRequest('token?grant_type=password', { email, password });
+      saveSession(data); await loadProfileAndUsage();
+      backdrop.classList.remove('open'); showToast('Signed in to NEXORA.');
+    } catch (error) { setAuthError(error.message); }
+    finally { authBusy = false; const current = $('nxAuthSubmit'); if (current) { current.disabled = false; current.textContent = 'Sign in'; } }
+  }
+  async function doPasswordReset() {
+    const email = $('nxEmail')?.value.trim() || '';
+    if (!email) return setAuthError('Enter your email address first.');
+    try {
+      const redirect = `${location.origin}${location.pathname}`;
+      await authRequest(`recover?redirect_to=${encodeURIComponent(redirect)}`, { email });
+      setAuthError(''); showToast('Password reset instructions sent if that email is registered.');
+    } catch (error) { setAuthError(error.message); }
+  }
+  async function loadProfileAndUsage() {
+    const user = await authUser();
+    if (!user) { clearSession(); return; }
+    if (!user.email_confirmed_at) throw new Error('Verify your email address before using NEXORA.');
+    if (session) { session.user_id = user.id; localStorage.setItem(AUTH_KEY, JSON.stringify(session)); }
+    const result = await cloudCall({ action: 'profile' });
+    profile = result.profile || null;
+    if (!profile) throw new Error('Your NEXORA profile is still being created. Please sign in again in a moment.');
+    await refreshUsage(); renderAccount();
+    await loadCloudChats();
+  }
+  async function refreshUsage() {
+    if (!configured || !session?.access_token || profile?.role === 'owner') { usage = null; renderAccount(); return null; }
+    const result = await cloudCall({ action: 'usage' });
+    usage = result.usage || null; renderAccount(); return usage;
+  }
+  async function ensureChatAccess() {
+    if (!configured) return true; // Local preview remains usable until cloud setup is completed.
+    try {
+      if (!session?.access_token) { authModal('signin'); return false; }
+      if (!profile) await loadProfileAndUsage();
+      if (profile?.role === 'owner') return true;
+      const current = await refreshUsage();
+      if (!current || Number(current.remaining_percent) <= 0) {
+        showToast('Your daily NEXORA allowance is used. It will reset tomorrow.'); return false;
+      }
+      return true;
+    } catch (error) {
+      showToast(error.message || 'NEXORA could not verify account usage. Please try again.');
+      return false;
+    }
+  }
+  function estimateTokens(value) {
+    const text = Array.isArray(value)
+      ? value.map(m => `${m.role || ''}:${m.content || ''}`).join('\n')
+      : String(value || '');
+    return Math.max(1, Math.ceil(text.length / 3.5));
+  }
+  async function reserveUsage(messages) {
+    if (!configured) return null;
+    if (profile?.role === 'owner') return { owner: true };
+    const promptEstimate = estimateTokens(messages);
+    const outputHeadroom = Math.min(4096, Math.max(1024, Math.ceil(promptEstimate * 0.2)));
+    const result = await cloudCall({ action: 'reserve', estimated_tokens: promptEstimate + outputHeadroom });
+    if (!result.allowed) {
+      usage = result.usage || usage; renderAccount();
+      throw new Error('Daily NEXORA usage limit reached. Your allowance resets tomorrow.');
+    }
+    usage = result.usage || usage; renderAccount();
+    return result.reservation_id;
+  }
+  async function settleUsage(reservationId, messages, answer, reportedUsage) {
+    if (!configured || !reservationId || typeof reservationId !== 'string') return;
+    const reported = reportedUsage?.reported && Number(reportedUsage.total_tokens) > 0
+      ? Number(reportedUsage.total_tokens)
+      : null;
+    const measured = reported || estimateTokens(messages) + estimateTokens(answer);
+    const result = await cloudCall({ action: 'settle', reservation_id: reservationId, actual_tokens: measured });
+    usage = result.usage || usage; renderAccount();
+  }
+  async function releaseUsage(reservationId) {
+    if (!configured || !reservationId || typeof reservationId !== 'string') return;
+    const result = await cloudCall({ action: 'release', reservation_id: reservationId });
+    usage = result.usage || usage; renderAccount();
+  }
+  async function loadCloudChats() {
+    if (!configured || !session?.access_token) return;
+    try {
+      const result = await cloudCall({ action: 'workspace_load' });
+      if (!Array.isArray(result.chats) || !window.NEXORA_STORE) return;
+      const activeUserId = session?.user_id;
+      if (!activeUserId) throw new Error('Could not establish the signed-in account for workspace sync.');
+      const ownerKey = 'nexora_local_workspace_owner_v1';
+      const previousOwner = localStorage.getItem(ownerKey);
+      // Import the pre-account local workspace only once. Never merge another
+      // signed-in account's browser cache into this account's cloud workspace.
+      const local = (!previousOwner || previousOwner === activeUserId)
+        ? (window.NEXORA_STORE.getChats() || [])
+        : [];
+      const byId = new Map();
+      for (const item of [...result.chats, ...local]) {
+        if (!item?.id) continue;
+        const old = byId.get(item.id);
+        if (!old || (Number(item.updated) || 0) > (Number(old.updated) || 0)) byId.set(item.id, item);
+      }
+      const merged = [...byId.values()].sort((a,b) => (Number(b.updated)||0) - (Number(a.updated)||0));
+      window.NEXORA_STORE.setChats(merged);
+      localStorage.setItem(ownerKey, activeUserId);
+      // Also handles the first login when the cloud workspace is empty.
+      await cloudCall({ action: 'workspace_save', chats: merged });
+      window.dispatchEvent(new Event('nexora:cloud-chats-updated'));
+    } catch (error) { console.warn('NEXORA cloud chat sync unavailable:', error); }
+  }
+  function syncChats(chats) {
+    if (!configured || !session?.access_token || !Array.isArray(chats)) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(async () => {
+      try {
+        // Keep a conservative payload ceiling for a public browser-to-cloud sync.
+        const limited = chats.slice(0, 150).map(chat => ({
+          id: String(chat.id || '').slice(0, 120),
+          title: String(chat.title || 'Untitled').slice(0, 120),
+          updated: Number(chat.updated) || Date.now(),
+          created: Number(chat.created) || Date.now(),
+          pinned: Boolean(chat.pinned), archived: Boolean(chat.archived),
+          summary: String(chat.summary || '').slice(0, 2500),
+          messages: (Array.isArray(chat.messages) ? chat.messages : []).slice(-120).map(message => ({
+            role: message.role === 'assistant' ? 'assistant' : 'user',
+            text: String(message.text || '').slice(0, 45000),
+            at: Number(message.at) || Date.now(),
+            sources: Array.isArray(message.sources) ? message.sources.slice(0, 20) : []
+          }))
+        }));
+        await cloudCall({ action: 'workspace_save', chats: limited });
+        lastWorkspaceSync = Date.now();
+      } catch (error) { console.warn('NEXORA cloud workspace sync failed:', error); }
+    }, 1600);
+  }
+  async function accountPanel() {
+    if (!configured) return authModal('signin');
+    if (!session?.access_token) return authModal('signin');
+    try {
+      if (!profile) await loadProfileAndUsage();
+      const owner = profile?.role === 'owner';
+      setModal(`<h2>NEXORA account</h2><p>Signed in as <strong>@${safeText(profile?.username || 'user')}</strong></p><div class="nx-auth-error show" style="border-color:var(--line);background:var(--panel-2);color:var(--text)">${owner ? 'Owner account · Unlimited NEXORA usage.' : `${Number(usage?.remaining_percent ?? 0)}% daily usage remaining.`}</div><div class="nx-account-actions"><button type="button" class="nx-account-action" id="nxAccountDark">Toggle appearance</button><button type="button" class="nx-account-action" id="nxAccountRefresh">Refresh usage</button><button type="button" class="nx-account-action" id="nxAccountSignOut">Sign out</button></div><div class="nx-modal-actions"><button type="button" data-close>Done</button></div>`);
+      $('nxAccountDark').onclick = () => $('themeBtn')?.click();
+      $('nxAccountRefresh').onclick = async () => { try { await refreshUsage(); showToast('Usage refreshed.'); } catch (e) { showToast(e.message); } };
+      $('nxAccountSignOut').onclick = async () => {
+        try { await freshSession(); if (session?.access_token) await fetch(`${CONFIG.supabaseUrl}/auth/v1/logout`, { method: 'POST', headers: { apikey: CONFIG.publishableKey, Authorization: `Bearer ${session.access_token}` } }); } catch (_) {}
+        clearSession(); backdrop.classList.remove('open'); showToast('Signed out.');
+      };
+    } catch (error) { authModal('signin', error.message); }
+  }
+  function handleAuthRedirect() {
+    if (!location.hash || !location.hash.includes('access_token=')) return;
+    const params = new URLSearchParams(location.hash.slice(1));
+    const access_token = params.get('access_token');
+    const refresh_token = params.get('refresh_token');
+    const expires_in = Number(params.get('expires_in') || 3600);
+    if (access_token && refresh_token) {
+      try { saveSession({ access_token, refresh_token, expires_in }); } catch (_) {}
+      history.replaceState(null, '', `${location.pathname}${location.search}`);
+      loadProfileAndUsage().then(() => showToast('Your NEXORA email is verified.')).catch(error => showToast(error.message));
+    }
+  }
+  async function initialize() {
+    ensureUsageCard();
+    if (accountButton) accountButton.onclick = accountPanel;
+    renderAccount();
+    handleAuthRedirect();
+    if (!configured || !session?.access_token) return;
+    try { await loadProfileAndUsage(); }
+    catch (error) { console.warn('NEXORA account restore:', error); if (/expired|invalid|JWT/i.test(error.message)) clearSession(); }
+  }
+
+  window.NEXORA_CLOUD = {
+    enabled: configured,
+    ensureChatAccess,
+    reserveUsage,
+    settleUsage,
+    releaseUsage,
+    estimateTokens,
+    refreshUsage,
+    syncChats
+  };
+  initialize();
+})();
+</script>
+
 </body>
 </html>
