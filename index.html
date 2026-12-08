@@ -4082,6 +4082,54 @@ function configuredProviders() {
   const CHAT_HISTORY_MAX_RESULTS = 5;
   const CHAT_HISTORY_MAX_CHARS = 6500;
 
+  // Detect obvious generation loops (for example, the same word emitted
+  // dozens of times). Keep these out of future prompts and retry the model.
+  // Intentional repetition requests are explicitly exempt.
+  function isDegenerateRepetition(value, userPrompt = '') {
+    const prompt = String(userPrompt || '');
+    if (/\b(?:repeat|repetition|echo|copy|duplicate|spam|over and over|repeatedly)\b/i.test(prompt)) {
+      return false;
+    }
+
+    const text = String(value || '').replace(/\s+/g, ' ').trim();
+    if (text.length < 28) return false;
+
+    const words = text.toLowerCase().match(/[a-z0-9]+(?:['’][a-z0-9]+)*/g) || [];
+    if (words.length < 12) return false;
+
+    let longestRun = 1;
+    let run = 1;
+    for (let i = 1; i < words.length; i++) {
+      run = words[i] === words[i - 1] ? run + 1 : 1;
+      if (run > longestRun) longestRun = run;
+    }
+    if (longestRun >= 8) return true;
+
+    // Catch repeating short phrases such as "week week" or "I am fine".
+    for (let size = 2; size <= 5; size++) {
+      for (let offset = 0; offset < size; offset++) {
+        let repeated = 1;
+        for (let i = offset + size; i + size <= words.length; i += size) {
+          let same = true;
+          for (let j = 0; j < size; j++) {
+            if (words[offset + j] !== words[i + j]) { same = false; break; }
+          }
+          if (same) {
+            repeated++;
+            if (repeated >= 4 && repeated * size >= 12) return true;
+          } else {
+            repeated = 1;
+          }
+        }
+      }
+    }
+
+    const counts = new Map();
+    for (const word of words) counts.set(word, (counts.get(word) || 0) + 1);
+    const dominantCount = Math.max(...counts.values());
+    return dominantCount >= 12 && dominantCount / words.length >= 0.72;
+  }
+
   // Detect when the user wants NEXORA to recall an earlier conversation.
   function isChatHistoryQuery(text) {
     return /\b(?:recall|do you remember|can you remember|remember when|what did (?:i|we) (?:tell|say|mention|discuss)|what have we discussed|what did we talk about|have we talked about|we talked about|we discussed|i told you before|i mentioned before|look back at|search (?:our|my) chats?|check (?:our|my) (?:previous|past|old) chats?)\b|\b(?:previous|past|earlier|old)\s+(?:chat|conversation|message)s?\b|\b(?:last time|in our earlier conversation|from our previous chats?)\b/i.test(String(text || ''));
@@ -4159,8 +4207,10 @@ words.filter(word =>
       };
     }
 
-    // If the question has no specific topic, retrieve recent conversations.
+    // Only use a recent-chat fallback when the user explicitly asks to
+    // recall history. Generic short prompts must not inherit unrelated chats.
     if (!terms.length) {
+      if (!isChatHistoryQuery(query)) return [];
       return chats
         .sort((a, b) => (b.updated || 0) - (a.updated || 0))
         .slice(0, 3)
@@ -4188,6 +4238,7 @@ words.filter(word =>
 
         const message = messages[i];
         const content = String(message.text || message.content || '');
+        if (message.role === 'assistant' && isDegenerateRepetition(content)) continue;
         const messageText = content.toLowerCase();
         const titleText = String(chat.title || '').toLowerCase();
 
@@ -4222,7 +4273,8 @@ words.filter(word =>
         }
 
         const visiblePair = pair.filter((item, offset) =>
-          !isCurrentMessage(chat, start + offset)
+          !isCurrentMessage(chat, start + offset) &&
+          !(item.role === 'assistant' && isDegenerateRepetition(item.text || item.content || ''))
         );
 
         if (!visiblePair.length) continue;
@@ -4339,17 +4391,20 @@ words.filter(word =>
     if (!store) return '';
     const items = store.getMemories();
     if (!items.length) return '';
-    const words = [...new Set((String(query || '').toLowerCase().match(/[a-z0-9][a-z0-9+#.-]{2,}/g) || []))].slice(0, 30);
+    const stopWords = new Set(['the','and','for','with','that','this','what','when','where','which','who','why','how','are','was','were','you','your','from','then','there','have','has','had','does','did','can','could','would','should','please','tell','about']);
+    const words = [...new Set((String(query || '').toLowerCase().match(/[a-z0-9][a-z0-9+#.-]{2,}/g) || []).filter(word => !stopWords.has(word)))].slice(0, 24);
+    if (!words.length) return '';
     const ranked = items.map(item => {
-      const value = String(item.content || '').toLowerCase();
+      const content = String(item.content || '');
+      const value = content.toLowerCase();
       const hits = words.filter(word => value.includes(word)).length;
-      const base = item.type === 'identity' || item.type === 'instruction' ? 2 : 0;
       const ageDays = Math.max(0, (Date.now() - (Number(item.updatedAt || item.createdAt) || Date.now())) / 86400000);
-      const score = hits * 4 + base + Math.max(0, 1 - ageDays / 180);
+      const score = hits * 4 + Math.max(0, 1 - ageDays / 180);
       return { item, score, hits };
-    }).sort((a, b) => b.score - a.score || (Number(b.item.updatedAt) || 0) - (Number(a.item.updatedAt) || 0));
-    const selected = ranked.filter((entry, index) => entry.hits > 0 || index < 3).slice(0, 8);
-    return selected.map(entry => `- [${entry.item.type || 'note'}] ${String(entry.item.content || '').slice(0, 400)}`).join('\n').slice(0, 2600);
+    }).filter(entry => entry.hits > 0 && !isDegenerateRepetition(entry.item.content))
+      .sort((a, b) => b.score - a.score || (Number(b.item.updatedAt) || 0) - (Number(a.item.updatedAt) || 0));
+    const selected = ranked.slice(0, 5);
+    return selected.map(entry => `- [${entry.item.type || 'note'}] ${String(entry.item.content || '').slice(0, 400)}`).join('\n').slice(0, 1600);
   }
   function makeExtractiveChatSummary(chat) {
     const messages = (chat.messages || []).filter(message => message && message.text).slice(-12);
@@ -5105,15 +5160,19 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       );
 
       const onlineModels = (modelData.data || [])
-.filter(model =>
-  model.id &&
-  !model.id.includes(':') &&
-  Number(model.x_horde?.workers || 0) > 0
-)
-        .sort((a, b) =>
-          Number(b.x_horde?.workers || 0) -
-          Number(a.x_horde?.workers || 0)
-        );
+        .filter(model =>
+          model.id &&
+          !model.id.includes(':') &&
+          Number(model.x_horde?.workers || 0) > 0
+        )
+        .sort((a, b) => {
+          const preferred = id => /instruct|hermes|dolphin|command-r|aya[-_ ]?expanse|chat\b/i.test(String(id || '')) ? 1 : 0;
+          const instructionDifference = preferred(b.id) - preferred(a.id);
+          if (instructionDifference) return instructionDifference;
+          const contextDifference = (Number(b.context_length) || 0) - (Number(a.context_length) || 0);
+          if (contextDifference) return contextDifference;
+          return Number(b.x_horde?.workers || 0) - Number(a.x_horde?.workers || 0);
+        });
 
       if (!onlineModels.length) {
         throw new Error(
@@ -5327,12 +5386,23 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       stream: false,
       max_tokens: finalMaxTokens,
       temperature:
-        provider === 'aihorde' ? 0.35 :
+        provider === 'aihorde' ? 0.55 :
         isDedicatedCodingModel ? 0.2 :
         0.55
     };
 
     if (provider === 'aihorde') {
+      const currentCard = (askOpenAICompatible.hordeModelCards || [])
+        .find(model => model.id === cfg.model);
+      const supported = Array.isArray(currentCard?.supported_parameters)
+        ? currentCard.supported_parameters
+        : [];
+      if (supported.includes('frequency_penalty')) {
+        payload.frequency_penalty = 0.35;
+      }
+      if (supported.includes('presence_penalty')) {
+        payload.presence_penalty = 0.05;
+      }
       // Use the user's AI Horde key, or anonymous access when blank.
       headers.Authorization =
         `Bearer ${String(apiKey || '').trim() || '0000000000'}`;
@@ -5443,28 +5513,59 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
 
   // Respect AI Horde's variable anonymous free allowance.
   async function sendWithFreeFallback(requestMessages, maxTokens) {
+    let result;
+
     try {
-      return await sendCompletion(requestMessages, maxTokens, false);
+      result = await sendCompletion(requestMessages, maxTokens, false);
     } catch (error) {
       const message = String(error?.message || error);
-
       const compactRetryable =
         /KudosUpfront|insufficient kudos|free output allowance|PromptExceedsContext|prompt exceeds|context length|no_worker_supports_limit|max_kudos_exceeded/i.test(message);
 
-      if (provider === 'aihorde' && compactRetryable) {
-        setWorkingForActiveChat(
-          'AI Horde limit reached · retrying with a shorter context and smaller output…'
-        );
+      if (provider !== 'aihorde' || !compactRetryable) throw error;
 
-        return sendCompletion(
-          requestMessages,
-          Math.min(Number(maxTokens) || 512, 512),
-          true
-        );
-      }
-
-      throw error;
+      setWorkingForActiveChat(
+        'AI Horde limit reached · retrying with a shorter context and smaller output…'
+      );
+      result = await sendCompletion(
+        requestMessages,
+        Math.min(Number(maxTokens) || 512, 512),
+        true
+      );
     }
+
+    if (!isDegenerateRepetition(result.text, latestUserText)) return result;
+
+    if (provider === 'aihorde') {
+      const tried = new Set([cfg.model]);
+      const alternatives = (askOpenAICompatible.hordeModelPool || [])
+        .filter(id => id && !tried.has(id))
+        .slice(0, 3);
+
+      for (let index = 0; index < alternatives.length; index++) {
+        if (signal.aborted) throw new DOMException('Request stopped', 'AbortError');
+        const alternativeModel = alternatives[index];
+        tried.add(alternativeModel);
+        cfg.model = alternativeModel;
+        askOpenAICompatible.hordeModelId = alternativeModel;
+        setWorkingForActiveChat(
+          `AI Horde returned repetitive text · trying alternate model ${index + 1}/${alternatives.length}…`
+        );
+
+        try {
+          const alternative = await sendCompletion(requestMessages, maxTokens, false);
+          if (!isDegenerateRepetition(alternative.text, latestUserText)) return alternative;
+          console.warn('NEXORA discarded a repetitive AI Horde response from model:', alternativeModel);
+        } catch (error) {
+          if (signal.aborted || error?.name === 'AbortError') throw error;
+          console.warn('NEXORA alternate AI Horde model failed:', alternativeModel, error);
+        }
+      }
+    }
+
+    throw new Error(
+      `${cfg.label} returned a repetitive response. NEXORA discarded it instead of saving it as a valid answer. Retry the message or choose another configured free provider.`
+    );
   }
 
   const firstResult = await sendWithFreeFallback(
@@ -5902,6 +6003,10 @@ const routedMessages = messages.map((message, index) => {
           timed.signal,
           route.model
         );
+
+        if (isDegenerateRepetition(answer, latestUserText)) {
+          throw new Error(`${route.label} returned a repetitive response; NEXORA is trying the next configured provider.`);
+        }
 
         if (modelLabel) {
           modelLabel.textContent = `NEXORA · ${route.label}`;
@@ -11224,6 +11329,7 @@ $('removeAttachment')?.click();
       const latestMessage = recentMessages[recentMessages.length - 1];
 
       const recentTextForCoding = recentMessages
+        .filter(message => !(message.role === 'assistant' && isDegenerateRepetition(message.text || '')))
         .map(message => String(message.text || ''))
         .join('\n');
 
@@ -11231,7 +11337,9 @@ $('removeAttachment')?.click();
         isCodingRequest(typedText) ||
         isCodingRequest(recentTextForCoding);
 
-      const previousMessages = recentMessages.slice(0, -1);
+      const previousMessages = recentMessages.slice(0, -1).filter(message =>
+        !(message.role === 'assistant' && isDegenerateRepetition(message.text || ''))
+      );
 
       const history = previousMessages.map((message, index) => {
         const isPreviousAssistant =
@@ -11262,7 +11370,7 @@ $('removeAttachment')?.click();
           : rawCurrentContent;
 
       // Retrieve relevant earlier conversations when the topic overlaps, not only on explicit recall requests.
-      const retrievedPastChats = findRelevantChatHistory(typedText, chat.id, typedText);
+      const retrievedPastChats = findRelevantChatHistory(typedText, chat.id, userText);
       const pastChatContext = isChatHistoryQuery(typedText)
         ? makeChatHistoryContext(retrievedPastChats)
         : retrievedPastChats.length
