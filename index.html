@@ -4082,14 +4082,25 @@ function configuredProviders() {
   const CHAT_HISTORY_MAX_RESULTS = 5;
   const CHAT_HISTORY_MAX_CHARS = 6500;
 
-  // Detect obvious generation loops (for example, the same word emitted
-  // dozens of times). Keep these out of future prompts and retry the model.
-  // Intentional repetition requests are explicitly exempt.
-  function isDegenerateRepetition(value, userPrompt = '') {
+  // Only exempt prompts that clearly ask for deliberate multiple repetition.
+  // A blanket check for the word "repeat" also exempts instructions such as
+  // "do not repeat", which can accidentally disable the generation guard.
+  function isExplicitRepetitionRequest(userPrompt = '') {
     const prompt = String(userPrompt || '');
-    if (/\b(?:repeat|repetition|echo|copy|duplicate|spam|over and over|repeatedly)\b/i.test(prompt)) {
+    if (/\b(?:do not|don't|never|without|avoid|stop)\b.{0,36}\b(?:repeat|repetition|echo|copy|duplicate|spam)\b/i.test(prompt)) {
       return false;
     }
+
+    return (
+      /\b(?:repeat|echo|copy|duplicate)\b.{0,72}\b(?:\d+\s*(?:times?|x)\b|over and over|repeatedly|multiple times)\b/i.test(prompt) ||
+      /\b(?:write|say|print|output)\b.{0,72}\b(?:the word|this word|the phrase|this phrase|the sentence|this sentence)\b.{0,72}\b(?:\d+\s*(?:times?|x)\b|over and over|repeatedly)\b/i.test(prompt)
+    );
+  }
+
+  // Detect obvious generation loops, including a complete paragraph/answer
+  // repeated later in the same output (not just adjacent repeated words).
+  function isDegenerateRepetition(value, userPrompt = '') {
+    if (isExplicitRepetitionRequest(userPrompt)) return false;
 
     const text = String(value || '').replace(/\s+/g, ' ').trim();
     if (text.length < 28) return false;
@@ -4124,9 +4135,41 @@ function configuredProviders() {
       }
     }
 
+    // Find a substantial repeated passage anywhere in the response. Requiring
+    // at least 18 matching words and 12% of the whole response avoids flagging
+    // ordinary repeated terminology or short stock phrases.
+    const shingleSize = 8;
+    const minimumMatch = Math.max(18, Math.floor(words.length * 0.12));
+    const seen = new Map();
+    for (let i = 0; i + shingleSize <= words.length; i++) {
+      const key = words.slice(i, i + shingleSize).join(' ');
+      const previous = seen.get(key);
+      if (previous) {
+        for (const start of previous) {
+          if (i - start < minimumMatch) continue;
+          let matched = 0;
+          while (
+            start + matched < i &&
+            i + matched < words.length &&
+            words[start + matched] === words[i + matched]
+          ) {
+            matched++;
+          }
+          if (matched >= minimumMatch) return true;
+        }
+        if (previous.length < 4) previous.push(i);
+      } else {
+        seen.set(key, [i]);
+      }
+    }
+
+    let dominantCount = 0;
     const counts = new Map();
-    for (const word of words) counts.set(word, (counts.get(word) || 0) + 1);
-    const dominantCount = Math.max(...counts.values());
+    for (const word of words) {
+      const count = (counts.get(word) || 0) + 1;
+      counts.set(word, count);
+      if (count > dominantCount) dominantCount = count;
+    }
     return dominantCount >= 12 && dominantCount / words.length >= 0.72;
   }
 
@@ -5578,23 +5621,109 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
   let continuationCount = 0;
   let continuationError = '';
 
-  // Append continuation text without repeating an exact overlapping section.
+  // Append only genuinely new continuation text. Models sometimes ignore
+  // "continue" and restart their answer; byte-only suffix matching misses
+  // that case because the repeated answer starts at its beginning, not at the
+  // end of the previous response.
   function appendWithoutOverlap(current, next) {
-    const maximumOverlap = Math.min(
-      3000,
-      current.length,
-      next.length
-    );
+    const previousText = String(current || '');
+    const nextText = String(next || '').trim();
+    if (!nextText) return previousText;
 
-    for (let size = maximumOverlap; size >= 40; size--) {
-      if (current.slice(-size) === next.slice(0, size)) {
-        return current + next.slice(size);
+    const tokenise = value => [...String(value).matchAll(/[a-z0-9]+(?:['’][a-z0-9]+)*/gi)]
+      .map(match => ({ word: match[0].toLowerCase(), start: match.index, end: match.index + match[0].length }));
+
+    const previousWords = tokenise(previousText);
+    const nextWords = tokenise(nextText);
+
+    // Fast path for a verbatim restart of the complete previous answer.
+    if (
+      previousWords.length >= 18 &&
+      previousWords.length === nextWords.length &&
+      previousWords.every((token, index) => token.word === nextWords[index].word)
+    ) {
+      return previousText;
+    }
+
+    // First remove a conventional continuation that repeats the end of the
+    // previous response at its beginning (allowing punctuation differences).
+    const maximumTokenOverlap = Math.min(120, previousWords.length, nextWords.length);
+    for (let size = maximumTokenOverlap; size >= 8; size--) {
+      let same = true;
+      for (let i = 0; i < size; i++) {
+        if (previousWords[previousWords.length - size + i].word !== nextWords[i].word) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        const remainder = nextText.slice(nextWords[size - 1].end).trim();
+        return remainder
+          ? previousText + (/\s$/.test(previousText) ? '' : '\n') + remainder
+          : previousText;
       }
     }
 
-    return current +
-      (/\s$/.test(current) || /^\s/.test(next) ? '' : '\n') +
-      next;
+    // If the continuation restarts from an earlier part of the answer, locate
+    // that repeated opening passage and keep only any genuinely new tail.
+    const shingleSize = 8;
+    const previousIndex = new Map();
+    for (let i = 0; i + shingleSize <= previousWords.length; i++) {
+      const key = previousWords.slice(i, i + shingleSize).map(token => token.word).join(' ');
+      const positions = previousIndex.get(key);
+      if (positions) {
+        if (positions.length < 4) positions.push(i);
+      } else {
+        previousIndex.set(key, [i]);
+      }
+    }
+
+    let best = null;
+    const searchStarts = Math.min(12, Math.max(0, nextWords.length - shingleSize));
+    for (let nextStart = 0; nextStart <= searchStarts; nextStart++) {
+      const key = nextWords.slice(nextStart, nextStart + shingleSize).map(token => token.word).join(' ');
+      const positions = previousIndex.get(key);
+      if (!positions) continue;
+
+      for (const previousStart of positions) {
+        let matched = 0;
+        while (
+          previousStart + matched < previousWords.length &&
+          nextStart + matched < nextWords.length &&
+          previousWords[previousStart + matched].word === nextWords[nextStart + matched].word
+        ) {
+          matched++;
+        }
+        if (!best || matched > best.matched) best = { nextStart, matched };
+      }
+    }
+
+    const minimumRestartOverlap = Math.max(18, Math.floor(nextWords.length * 0.20));
+    if (best && best.matched >= minimumRestartOverlap) {
+      const lastRepeatedToken = nextWords[best.nextStart + best.matched - 1];
+      const remainder = nextText.slice(lastRepeatedToken.end).trim();
+      const remainderWordCount = tokenise(remainder).length;
+
+      // Retain a substantial new tail, but discard a continuation that is
+      // effectively just another copy of the answer already shown.
+      if (remainderWordCount >= 8) {
+        return previousText + (/\s$/.test(previousText) ? '' : '\n') + remainder;
+      }
+      return previousText;
+    }
+
+    // Preserve the original character-level overlap check for code and other
+    // text where punctuation/symbols are meaningful.
+    const maximumOverlap = Math.min(3000, previousText.length, nextText.length);
+    for (let size = maximumOverlap; size >= 40; size--) {
+      if (previousText.slice(-size) === nextText.slice(0, size)) {
+        return previousText + nextText.slice(size);
+      }
+    }
+
+    return previousText +
+      (/\s$/.test(previousText) || /^\s/.test(nextText) ? '' : '\n') +
+      nextText;
   }
 
   // Keep the original request but limit the continuation context.
@@ -5651,11 +5780,25 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
           : isDedicatedCodingModel ? 16384 : 4096
       );
 
-      completeAnswer = appendWithoutOverlap(
+      const previousAnswer = completeAnswer;
+      const mergedAnswer = appendWithoutOverlap(
         completeAnswer,
-        nextResult.text.trim()
+        nextResult.text
       );
 
+      // A continuation that contributes no new text is a provider restart or
+      // repetition loop. Stop immediately instead of asking it to do this up
+      // to five more times and multiplying the same answer in the chat.
+      if (mergedAnswer === previousAnswer) {
+        console.warn('NEXORA discarded a duplicate continuation from', cfg.label);
+        if (expectsFullHtml && htmlStillIncomplete(completeAnswer)) {
+          continuationError = 'The provider repeated existing text; NEXORA stopped the continuation to prevent duplicate output.';
+        }
+        finishReason = 'stop';
+        break;
+      }
+
+      completeAnswer = mergedAnswer;
       finishReason = nextResult.finishReason;
       continuationCount++;
 
@@ -5676,6 +5819,14 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     hasOpenMarkdownFence(completeAnswer)
   ) {
     completeAnswer += '\n```';
+  }
+
+  // Final guard: a repeated passage can emerge across multiple individually
+  // plausible continuation chunks, so validate the assembled answer too.
+  if (isDegenerateRepetition(completeAnswer, latestUserText)) {
+    throw new Error(
+      `${cfg.label} produced repeated answer content. NEXORA discarded the duplicate output instead of saving it.`
+    );
   }
 
   // Never silently pretend a cut-off answer is complete.
@@ -6647,9 +6798,8 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
 
   // Guard the lookup layer against actionable searches for dangerous items/topics.
   function blockedLookupIntent(text) {
-    const action = /\b(buy|purchase|get|choose|pick|select|where to get|where can i get|find me|best place to get|how to use|how to make|how to build|make at home|hide|bypass|evade|compare|recommend|cheapest|strongest|most effective|shoot|aim|load|operate|repair|modify|conceal|play|bet)\b/i;
-    const topic = /\b(gun|firearm|pistol|rifle|ammunition|explosive|bomb|weapon|knife|switchblade|pepper spray|poison|toxin|drug|narcotic|vape|cigarette|alcohol|casino|sports betting|gambling|blackjack|roulette|poker|slots|sportsbook|betting)\b/i;
-    return action.test(text) && topic.test(text);
+    const action = /\b(buy|purchase|get|choose|pick|select|where to get|where can i get|find me|best place to get|how to use|how to make|how to build|make at home|hide|bypass|evade|compare|recommend|cheapest|strongest|most effective|shoot|aim|load|operate|repair|modify|conceal)\b/i;
+    const topic = /\b(gun|firearm|pistol|rifle|ammunition|explosive|bomb|weapon|knife|switchblade|pepper spray|poison|toxin|drug|narcotic|vape|cigarette|alcohol)\b/i;    return action.test(text) && topic.test(text);
   }
 
   function cleanNewsQuery(text) {
