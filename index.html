@@ -5492,10 +5492,19 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     const retryLimit = provider === 'aihorde' ? 3 : 0;
 
     for (let attempt = 0; ; attempt++) {
-      // Keep the outgoing payload synchronized when AI Horde rotates workers.
-      payload.model = cfg.model;
+// Keep the outgoing payload synchronized when AI Horde rotates workers.
+payload.model = cfg.model;
 
-      try {
+if (provider === 'aihorde') {
+  console.info(
+    '[NEXORA] AI HORDE MODEL ACTUALLY SENT:',
+    payload.model,
+    '| attempt:',
+    attempt + 1
+  );
+}
+
+try {
         const response = await fetch(cfg.url, {
           method: 'POST',
           signal,
