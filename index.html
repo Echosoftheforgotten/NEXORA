@@ -4495,21 +4495,40 @@ updateNexoraVoiceToggle();
     return nativeTokenList(text).slice(0, 32);
   }
 
+  function nativeConversationText(question) {
+    return nativeNormalizeText(question)
+      .replace(/^(?:(?:so|and|well|like|i mean|hey|btw|but)\s+)+/i, '')
+      .replace(/[.!?]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   function nativeIsGreeting(question) {
-    const value = nativeNormalizeText(question).replace(/[.!?]+$/g, '').trim();
-    if (/^(hi|hello|hey|hiya|yo|sup|wasup|wassup|what s up|good morning|good afternoon|good evening|greetings)$/.test(value)) {
+    const value = nativeConversationText(question);
+    if (/^(?:hi|hello|hey)(?: nexora)?$|^(hiya|yo|sup|wasup|wassup|what s up|good morning|good afternoon|good evening|greetings)$/.test(value)) {
       return 'Hello! I am NEXORA. What would you like to explore today?';
     }
-    if (/^(how are you|how are you doing|whats up)$/.test(value)) {
-      return 'I am running and ready to help. What would you like to work on?';
+    if (/^(how are you(?: doing)?(?: today)?|how s it going|how are things|how s your day|whats up|what s up)$/.test(value)) {
+      return 'I’m doing well, thanks for asking! I’m here and ready to chat. How is your day going?';
     }
-    if (/^(thanks|thank you|thank you so much)$/.test(value)) {
-      return 'You are welcome!';
+    if (/^(thanks|thank you|thank you so much|thx|ty)$/.test(value)) {
+      return 'You’re welcome!';
     }
-    if (/^(bye|goodbye|see you|see ya)$/.test(value)) {
+    if (/^(bye|goodbye|see you|see ya|talk to you later)$/.test(value)) {
       return 'Goodbye! Thanks for chatting with NEXORA.';
     }
     return '';
+  }
+
+  // Small-talk and conversational meta questions should stay local. In
+  // particular, "what are you doing?" must never be sent to broad research.
+  function nativeIsConversationalIntent(question) {
+    const value = nativeConversationText(question);
+    if (!value) return false;
+    if (nativeIsGreeting(question)) return true;
+    return /^(?:what are you doing|what have you been doing|what are you up to|what do you do|who are you|what are you|what is your name|whats your name|what s your name|what can you do|how do you work|are you there|you there|bro what|bruh what|wtf|what the heck|what the hell|huh|uh+|um+|umm+|hmm+|hm+|lol+|lmao+|haha+|hehe+|bro|bruh|dude|mate|fam|thanks|thank you|thx|ty|bye|goodbye)$/.test(value) ||
+      /\b(?:bored|nothing to do|just chilling|just chatting|what s good|whats good)\b/.test(value) ||
+      /\b(?:i feel|i am|i m)\s+(?:sad|upset|frustrated|annoyed|excited|happy|tired|confused|bored)\b/.test(value);
   }
 
   function nativeResolveFollowUp(question, sourceMessages) {
@@ -4799,33 +4818,50 @@ updateNexoraVoiceToggle();
 
   function shouldNativeResearch(question) {
     const text = String(question || '').trim();
-    if (!text || text.length < 12 || calculateNativeMath(text) || nativeIsGreeting(text)) return false;
+    if (!text || text.length < 8 || calculateNativeMath(text) || nativeIsConversationalIntent(text)) return false;
     if (/\b(?:write|draft|compose|invent|imagine|roleplay|story|poem|joke|brainstorm|make up|fictional)\b/i.test(text)) return false;
     if (/^(?:should i|what should i do|can you help me|help me feel|i feel|i am|i'm|my )\b/i.test(text)) return false;
-    return /^(?:what is|what are|what causes|what caused|who is|who are|who created|who invented|where is|where are|where did|where does|when did|when was|why does|why do|why is|how does|how do|how is|how can|how many|how much|explain|describe|define|compare|difference between|tell me about|give me an overview of)\b/i.test(text) ||
+    const factQueryText = text.replace(/^(?:hi|hello|hey)(?:\s+nexora)?[\s,!.-]*/i, '');
+    const directFactRequest = /^(?:tell me|give me)\s+(?:(?:one|a|an)\s+)?(?:(?:interesting|fun|cool|surprising)\s+)?facts?\s+about\b/i.test(factQueryText);
+    return directFactRequest ||
+      /^(?:what is|what are|what causes|what caused|who is|who are|who created|who invented|where is|where are|where did|where does|when did|when was|why does|why do|why is|how does|how do|how is|how can|how many|how much|explain|describe|define|compare|difference between|tell me about|give me an overview of)\b/i.test(text) ||
       /\b(?:latest|current|today|news|research|source|sources|fact.?check|verify|statistics|study|studies|paper|papers|forecast|weather|population|GDP|inflation)\b/i.test(text);
   }
 
   function nativeConversationalFallback(question, sourceMessages) {
     const raw = String(question || '').trim();
-    const normalized = nativeNormalizeText(raw).replace(/[.!?]+$/g, '').trim();
-    if (nativeIsGreeting(raw)) return `${nativeIsGreeting(raw)}\n\n[ NEXORA Native · local conversation ]`;
-    if (/^(?:bro|bruh|dude|mate|fam)$/i.test(normalized)) {
-      return 'Yo! What’s up? What are we getting into today?\n\n[ NEXORA Native · local conversation ]';
+    const normalized = nativeConversationText(raw);
+    const greeting = nativeIsGreeting(raw);
+    if (greeting) return `${greeting}\n\n[ NEXORA Native · local conversation ]`;
+
+    if (/^(?:what are you doing|what have you been doing|what are you up to)$/.test(normalized)) {
+      return 'I’m here chatting with you and ready to help. What are you up to today?\n\n[ NEXORA Native · local conversation ]';
     }
-    if (/^(?:waht|whta|wut|wat)$/i.test(normalized)) {
+    if (/^(?:what do you do|who are you|what are you|what is your name|whats your name|what s your name)$/.test(normalized)) {
+      return 'I’m NEXORA, a locally running assistant in this chat. I can help explore ideas, explain topics, work through questions, and assist with supported tasks.\n\n[ NEXORA Native · local conversation ]';
+    }
+    if (/^(?:what can you do|how do you work)$/.test(normalized)) {
+      return 'I can chat, explain general topics, help organize ideas, do supported calculations, and use NEXORA’s local knowledge and research tools when they are relevant. My local language model is still an early prototype, so I’ll be honest when I cannot form a reliable answer.\n\n[ NEXORA Native · local conversation ]';
+    }
+    if (/^(?:bro what|bruh what|wtf|what the heck|what the hell|huh)$/.test(normalized)) {
+      return 'Fair reaction 😅 Did something I said seem confusing or off? Tell me which part and I’ll try again.\n\n[ NEXORA Native · local conversation ]';
+    }
+    if (/^(?:bro|bruh|dude|mate|fam)$/.test(normalized)) {
+      return 'Hey! What’s up? What are we getting into today?\n\n[ NEXORA Native · local conversation ]';
+    }
+    if (/^(?:waht|whta|wut|wat)$/.test(normalized)) {
       return 'Did you mean “what”? 😄 Tell me what you’re reacting to and I’ll follow along.\n\n[ NEXORA Native · local conversation ]';
     }
-    if (/^(?:lol+|lmao+|haha+|hehe+)$/i.test(normalized)) {
+    if (/^(?:lol+|lmao+|haha+|hehe+)$/.test(normalized)) {
       return '😂 What’s funny? I’m following.\n\n[ NEXORA Native · local conversation ]';
     }
-    if (/^(?:thanks|thank you|thx|ty)$/i.test(normalized)) {
-      return 'You’re welcome! What should we tackle next?\n\n[ NEXORA Native · local conversation ]';
+    if (/^(?:thanks|thank you|thx|ty)$/.test(normalized)) {
+      return 'You’re welcome! What should we talk about next?\n\n[ NEXORA Native · local conversation ]';
     }
-    if (/^(?:a{3,}|h{2,}m+|u{2,}m+)$/i.test(normalized)) {
-      return 'I’m here. Was that a test message, or is there something you wanted to talk about?\n\n[ NEXORA Native · conversation fallback ]';
+    if (/^(?:a{2,}|h{2,}m+|u{2,}m+|uh+|um+|hmm+|hm+)$/.test(normalized)) {
+      return 'Take your time. I’m here—what are you thinking?\n\n[ NEXORA Native · local conversation ]';
     }
-    if (/^(?:lil boy|little boy|baby|babyy)$/i.test(normalized)) {
+    if (/^(?:lil boy|little boy|baby|babyy)$/.test(normalized)) {
       return `Could you give me a little context for “${raw.slice(0, 70)}”?\n\n[ NEXORA Native · clarification ]`;
     }
     if (/\b(?:bored|nothing to do|what s good|what's good|just chilling|just chatting)\b/i.test(raw)) {
@@ -4837,8 +4873,8 @@ updateNexoraVoiceToggle();
     const previous = Array.isArray(sourceMessages)
       ? [...sourceMessages].reverse().find(item => item && item.role === 'assistant')
       : null;
-    if (previous && /\b(?:that|it|this|why|how|more|continue)\b/i.test(raw)) {
-      return 'I’m following the conversation, but my current local model could not form a reliable generated reply to that follow-up yet. Could you point me to the part you mean?\n\n[ NEXORA Native · clarification ]';
+    if (previous && /^(?:and\s+)?(?:why|how|what about|what if|when|where|who|which|explain|elaborate|more|continue)\b/i.test(normalized)) {
+      return 'I’m following the conversation, but I’m not sure which part you want me to expand on. Could you point me to it?\n\n[ NEXORA Native · clarification ]';
     }
     if (raw.length <= 48 && !/[?]/.test(raw)) {
       return `I’m not completely sure what you mean by “${raw.slice(0, 70)}”. Could you add a little context?\n\n[ NEXORA Native · clarification ]`;
@@ -4919,6 +4955,15 @@ updateNexoraVoiceToggle();
     const question = String(activeNativeQuestion || [...sourceMessages].reverse().find(item => item.role === 'user')?.content || '').trim();
     if (typeof blockedLookupIntent === 'function' && blockedLookupIntent(question)) {
       return 'I can’t help with instructions for that request. I can still offer general, non-actionable safety information.';
+    }
+
+    // Short conversational turns do not need a broad-research call or a
+    // low-quality RNN sample. Handle these explicitly and transparently local.
+    if (nativeIsConversationalIntent(question)) {
+      const quickReply = nativeConversationalFallback(question, sourceMessages);
+      setNativeModelStatus('Ready · local conversational response · no external provider used.');
+      console.info('[NEXORA Source] local small-talk response selected; RNN, research and cloud providers skipped.');
+      return quickReply;
     }
 
     // Every ordinary Native request now goes through tokenizer + RNN prefill +
@@ -6972,12 +7017,15 @@ try {
       {
         role: 'user',
         content:
-          'Continue exactly from where your previous response ended. ' +
-          'Output only the new continuation. Do not repeat, restart, summarize, ' +
-          'or create another opening code fence. Preserve the original format. ' +
-          'Complete every remaining section and function. ' +
+          'Continue the original response from exactly where it ended. ' +
+          'Output only genuinely new text. Do not repeat, restart, summarize, ' +
+          'add unrelated sections, or change the requested format. ' +
+          'Preserve every original constraint, including prohibited words, ' +
+          'word limits, evidence requirements, tone, and the requested ending. ' +
+          'Do not add code, implementation advice, checklists, or sources unless ' +
+          'the original request explicitly asked for them. ' +
           (expectsFullHtml
-            ? 'The HTML document must be completed, including its closing </html> tag.'
+            ? 'Finish the HTML document, including its closing </html> tag.'
             : '')
       }
     ];
@@ -7059,7 +7107,7 @@ try {
       'This response may be incomplete. ' +
       (continuationError
         ? 'Continuation error: ' + continuationError.slice(0, 220)
-        : 'Check that the requested code or document is fully closed.') +
+        : 'Check that the requested response is complete and respects its original format and limits.') +
       ']';
   }
 
@@ -7087,11 +7135,31 @@ try {
     return askOpenAICompatible(provider, messages, key, signal, modelOverride);
   }
 
-function isCodingRequest(text) {
-  const value = String(text || '');
+function isCreativeWritingRequest(text) {
+  const value = String(text || '').trim();
+  const creativeFormat = /\b(?:short story|story|fiction|poem|novel|scene|dialogue|fairy tale|fable|screenplay|play script)\b/i.test(value);
+  const writingVerb = /\b(?:write|draft|compose|tell|invent|imagine|create|generate)\b/i.test(value);
+  return creativeFormat && writingVerb;
+}
 
-  // Strong implementation domains. Generic knowledge words such as "API",
-  // "program", "function" or "bug" must not independently trigger a handoff.
+function isCodingRequest(text) {
+  const value = String(text || '').trim();
+  if (!value) return false;
+
+  const explicitCodeSyntax =
+    /```|<\/?(?:html|script|style)\b|\bfunction\s+\w+\s*\(|\b(?:const|let|var)\s+\w+\s*=|=>|\b(?:SyntaxError|TypeError|ReferenceError|Traceback \(most recent call last\))\b/i.test(value);
+
+  // Require the coding artifact to be near the implementation verb. A word
+  // such as "code" in a story's forbidden-word list must not turn the story
+  // into a coding task.
+  const directCodeArtifactRequest =
+    /\b(?:write|create|build|generate|make|implement)\b\s+(?:(?:me|a|an|some|the)\s+){0,2}(?:code|script|program|function|class|website|web app|webpage|component|endpoint|api|server|client|application|app|tool|game|bot|browser extension|sql query|algorithm|html|css|javascript|typescript|python|java)\b/i.test(value) ||
+    /\b(?:in|using|with)\s+(?:html|css|javascript|typescript|python|java)\b/i.test(value);
+
+  if (isCreativeWritingRequest(value) && !explicitCodeSyntax && !directCodeArtifactRequest) {
+    return false;
+  }
+
   const strongDevelopmentTopic =
     /\b(?:code|coding|programming|html|css|javascript|typescript|python|java|c\+\+|c#|react|node\.?js|sql|website|web app|webpage|frontend|front-end|backend|back-end|script|stack trace|syntax error|compiler|runtime error|github|npm|pypi|git|dom|browser javascript)\b/i.test(value);
 
@@ -7107,17 +7175,38 @@ function isCodingRequest(text) {
     /\b(?:write|create|build|debug|fix|implement|integrate|consume|call|fetch|connect|authenticate|configure|test|endpoint|request)\b/i.test(value) &&
     /\b(?:app|application|website|webpage|server|client|javascript|typescript|python|node|browser|endpoint|request|fetch|rest|graphql|auth|cors)\b/i.test(value);
 
-  const explicitCodeSyntax =
-    /```|<\/?(?:html|script|style)\b|\bfunction\s+\w+\s*\(|\b(?:const|let|var)\s+\w+\s*=|=>|\b(?:SyntaxError|TypeError|ReferenceError|Traceback \(most recent call last\))\b/i.test(value);
-
   const explicitDebugTask =
     /\b(?:debug|fix|repair|patch|resolve)\b/i.test(value) &&
     /\b(?:error|exception|bug|stack trace|code|script|function|html|css|javascript|python|program|app|website)\b/i.test(value);
 
-  return explicitCodeSyntax ||
+  return explicitCodeSyntax || directCodeArtifactRequest ||
     (strongDevelopmentTopic && (implementationAction || createCodeArtifact)) ||
     apiImplementation ||
     explicitDebugTask;
+}
+function nativeCodingDelegationReason(latestUserText, messages) {
+  const current = String(latestUserText || '').trim();
+  if (!current) return '';
+  if (isCodingRequest(current)) return 'direct coding request';
+
+  // Only a real prior USER request can establish a coding thread. Never scan
+  // system prompts, assistant prose, API results or generic instructions.
+  const userTurns = (Array.isArray(messages) ? messages : [])
+    .filter(message => message && message.role === 'user')
+    .map(message => String(message.content || '').trim())
+    .filter(Boolean);
+  const previousUserTurns = userTurns.slice(0, -1).slice(-6);
+  const establishedCodingThread = previousUserTurns.some(isCodingRequest);
+  if (!establishedCodingThread) return '';
+
+  // Require a concrete editing/debugging verb plus a referent. "Make it
+  // simple", "explain it", "what?" and similar conversational turns are not
+  // coding delegation requests.
+  const action = /\b(?:fix|debug|patch|edit|modify|change|update|refactor|rewrite|implement|repair|optimize|review|test|continue)\b/i.test(current);
+  const target = /\b(?:it|that|this|same|above|previous|code|function|file|page|error|bug|script|website|app)\b/i.test(current);
+  const styleOnly = /\b(?:make|keep)\s+(?:it|that|this)\s+(?:easy|simple|clear|short|brief|understandable|concise)\b/i.test(current);
+  if (!action || !target || styleOnly) return '';
+  return 'follow-up to an explicit user coding request';
 }
 
 async function askAI(messages, parentSignal) {
@@ -7146,35 +7235,26 @@ async function askAI(messages, parentSignal) {
       id === 'aihorde' || Boolean(String(keys[id] || '').trim())
     );
 
-    // Identify the latest request and recent context before deciding whether
-    // Native should delegate a coding task to the external coding provider.
+    // Identify the latest request. Native delegation is deliberately narrow:
+    // only a direct coding task or a concrete edit/debug follow-up to a prior
+    // USER coding request may leave the local engine.
     const latestUserText =
       [...messages].reverse().find(m => m.role === 'user')?.content || '';
 
     const recentContext = messages
+      .filter(message => message && (message.role === 'user' || message.role === 'assistant'))
       .slice(-8)
       .map(m => String(m.content || ''))
       .join('\n');
 
-    // General follow-up detection remains available to the existing coding
-    // and HTML-specialist features, but it must not by itself trigger a
-    // Native -> AI Horde handoff.
     const codingFollowUp =
       /\b(it|that|this|same|still|again|error|bug|fails?|not working|does not work|doesn't work|continue|modify|change|update)\b/i
         .test(latestUserText);
 
-    // For Native, require either an identifiable coding request in the
-    // current message, or an action-oriented follow-up that explicitly refers
-    // to code/a prior item in an already-established coding conversation.
-    // Pronouns such as "it" or "that" alone are never enough.
-    const nativeCodingFollowUp =
-      /\b(fix|debug|patch|edit|modify|change|update|refactor|rewrite|implement|test|continue|review|repair|optimize|improve|make|not working|does not work|doesn't work|fails?|error|bug)\b/i.test(latestUserText) &&
-      /\b(it|that|this|same|above|previous|code|function|file|page|error|bug)\b/i.test(latestUserText) &&
-      isCodingRequest(recentContext);
-
-    const nativeCodingRequest =
-      selected === NEXORA_NATIVE_MODE &&
-      (isCodingRequest(latestUserText) || nativeCodingFollowUp);
+    const delegationReason = selected === NEXORA_NATIVE_MODE
+      ? nativeCodingDelegationReason(latestUserText, messages)
+      : '';
+    const nativeCodingRequest = Boolean(delegationReason);
 
     // Only explicit Native coding delegation adds AI Horde to the cloud routes.
     if (nativeCodingRequest) {
@@ -7191,7 +7271,7 @@ async function askAI(messages, parentSignal) {
     if (selected === NEXORA_NATIVE_MODE) {
       console.info(
         '[NEXORA Router] Native selected →',
-        nativeCodingRequest ? 'AI Horde coding delegation' : 'local Native inference',
+        nativeCodingRequest ? `AI Horde coding delegation (${delegationReason})` : 'local Native inference',
         '| local model loaded:', Boolean(nativeModel)
       );
     }
@@ -9011,7 +9091,11 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
   }
 
   function isBrowserLibraryQuery(text) {
-    return /\b(?:cdnjs|cdn library|javascript library|js library|npm package|package size|bundle size|css framework|ui framework|component library|three\.?js|chart\.?js|phaser|pixi(?:\.js)?|matter\.?js|p5(?:\.js)?|gsap|anime\.?js|bootstrap|tailwind|jquery|react|vue|angular|svelte|lit|alpine(?:\.js)?|vite|astro|d3|leaflet|lucide|font[\s-]?awesome|animate\.css|prettier|eslint|htmlhint)\b/i.test(String(text || ''));
+    const value = String(text || '');
+    const knownLibraryQuery = /\b(?:cdnjs|cdn library|javascript library|js library|npm package|package size|bundle size|css framework|ui framework|component library|three\.?js|chart\.?js|phaser|pixi(?:\.js)?|matter\.?js|p5(?:\.js)?|gsap|anime\.?js|bootstrap|tailwind|jquery|vue|angular|svelte|lit|alpine(?:\.js)?|vite|astro|d3|leaflet|lucide|font[\s-]?awesome|animate\.css|prettier|eslint|htmlhint)\b/i.test(value);
+    const reactEcosystemQuery = /\breact\b/i.test(value) &&
+      /\b(?:react\.js|react-dom|react-native|jsx|tsx|hooks|useState|useEffect|component|components|package|version|install|framework|library|documentation|docs|npm|upgrade)\b/i.test(value);
+    return knownLibraryQuery || reactEcosystemQuery;
   }
 
   function isBrowserCompatibilityQuery(text) {
@@ -12250,10 +12334,13 @@ if (!attempt.isProxy && status >= 400 && status < 500 && status !== 408 && statu
       /\b(generate|create|write|draft|compose|simulate|continue|roleplay|imagine|invent|fictional|story|scene|script|test log|experiment log)\b/i.test(String(text || '')) &&
       !explicitResearchIntent;
 
+    const factQueryText = String(text || '').replace(/^(?:hi|hello|hey)(?:\s+nexora)?[\s,!.-]*/i, '');
+    const directFactRequest = /^(?:tell me|give me)\s+(?:(?:one|a|an)\s+)?(?:(?:interesting|fun|cool|surprising)\s+)?facts?\s+about\b/i.test(factQueryText);
     const wantsBroadReferenceSearch =
       !isCreativeGenerationRequest &&
       (
         explicitResearchIntent ||
+        directFactRequest ||
         /^\s*(?:what is|what are|what causes|what caused|what does|who is|who are|who created|who invented|where is|where are|where did|where does|when did|when was|why\b|how\b|define|explain|describe|compare|difference between|tell me about|give me an overview of)\b/i.test(String(text || ''))
       );
 
@@ -12782,7 +12869,9 @@ if (
 
       const nativeSelectedForTurn = currentProvider() === NEXORA_NATIVE_MODE;
       const nativeMathRequest = nativeSelectedForTurn && Boolean(calculateNativeMath(typedText));
-      const researchAllowed = !nativeMathRequest && (
+      const nativeSmallTalkTurn = nativeSelectedForTurn && nativeIsConversationalIntent(typedText);
+      const creativeWritingTurn = isCreativeWritingRequest(typedText);
+      const researchAllowed = !creativeWritingTurn && !nativeMathRequest && !nativeSmallTalkTurn && (
         shouldResearch(typedText) ||
         (nativeSelectedForTurn && shouldNativeResearch(typedText)) ||
         isCodeDebugRequest(researchInput) ||
@@ -13125,7 +13214,7 @@ if (navigationTarget) window.setTimeout(renderConversation, 0);
   STORAGE_READY.then(() => { renderConversation(); updateProviderLabels(); }).catch(error => console.warn('NEXORA storage hydration:', error));
   loadNativeModel().then(() => {
     updateProviderLabels();
-    if (nativeModel) console.info('[NEXORA Native] Local package ready:', nativeModel.name, '| knowledge examples:', nativeModel.examples.length, '| tokenizer: UTF-8 byte tokens (256 IDs) | inference: recurrent next-token autoregressive generation + BM25 evidence + API research + local calculator | public training: disabled');
+    if (nativeModel) console.info('[NEXORA Native] Local package ready:', nativeModel.name, '| knowledge examples:', nativeModel.examples.length, '| tokenizer: UTF-8 byte tokens (256 IDs) | inference: prototype byte-level RNN + local conversation rules + BM25 evidence + API research + local calculator | public training: disabled');
   }).catch(error => console.warn('NEXORA Native model restore:', error));
   renderConversation();
   updateProviderLabels();
