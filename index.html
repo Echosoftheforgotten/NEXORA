@@ -7807,12 +7807,62 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     return fitted;
   }
 
+  function getCachedHordeWorkerContextLimit(modelId) {
+    const overrides = askOpenAICompatible.hordeContextOverrides || {};
+    const entry = overrides[String(modelId || '')];
+    if (!entry) return 0;
+    const age = Date.now() - Number(entry.updatedAt || 0);
+    if (!Number.isFinite(age) || age < 0 || age > 15 * 60 * 1000) {
+      delete overrides[String(modelId || '')];
+      return 0;
+    }
+    const limit = Number(entry.contextLimit);
+    return Number.isInteger(limit) && limit >= 1024 && limit <= 262144 ? limit : 0;
+  }
+
+  function parseHordeWorkerContextLimit(details) {
+    const text = String(details || '');
+    const patterns = [
+      /\bmax[_\s-]*context[_\s-]*length\b\s*(?:of|is|:|=)?\s*(\d{3,7})\b/i,
+      /\bcontext[_\s-]*length\b\s*(?:of|is|:|=)?\s*(\d{3,7})\b/i,
+      /\bcontext\s+window\b\s*(?:of|is|:|=)?\s*(\d{3,7})\b/i
+    ];
+    for (const pattern of patterns) {
+      const match = text.match(pattern);
+      const limit = Number(match?.[1]);
+      if (Number.isInteger(limit) && limit >= 1024 && limit <= 262144) return limit;
+    }
+    return 0;
+  }
+
+  function rememberHordeWorkerContextLimit(modelId, details) {
+    const limit = parseHordeWorkerContextLimit(details);
+    if (!limit || !modelId) return 0;
+    if (!askOpenAICompatible.hordeContextOverrides ||
+        typeof askOpenAICompatible.hordeContextOverrides !== 'object') {
+      askOpenAICompatible.hordeContextOverrides = Object.create(null);
+    }
+    askOpenAICompatible.hordeContextOverrides[String(modelId)] = {
+      contextLimit: limit,
+      updatedAt: Date.now()
+    };
+    console.warn('[NEXORA AI Horde] Learned a conservative worker context limit:', modelId, limit);
+    return limit;
+  }
+
   function getHordeRequestBudget(requestMessages, requestedMaxTokens, compact = false) {
     const modelCard = (askOpenAICompatible.hordeModelCards || [])
       .find(model => model.id === cfg.model);
-    const contextLimit = Math.max(
+    const advertisedContextLimit = Math.max(
       1024,
       Number(modelCard?.context_length) || 8192
+    );
+    const discoveredWorkerLimit = getCachedHordeWorkerContextLimit(cfg.model);
+    // A worker can expose less context than its model catalogue entry. Keep
+    // that lower limit for this model briefly instead of reusing a stale budget.
+    const contextLimit = Math.max(
+      1024,
+      Math.min(advertisedContextLimit, discoveredWorkerLimit || advertisedContextLimit)
     );
     const modelOutputLimit = Number(
       modelCard?.top_provider?.max_completion_tokens ||
@@ -7820,36 +7870,56 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       4096
     );
     const isAnonymous = !String(apiKey || '').trim();
-
-    const outputCeiling = compact
+    const requestedOutputCeiling = compact
       ? (isAnonymous ? 256 : 512)
       : (isAnonymous ? 512 : 1024);
+
+    // Reserve room for both prompt and output, even on very small workers.
+    const safetyReserve = 384;
+    const minimumPromptBudget = Math.min(
+      256,
+      Math.max(64, contextLimit - safetyReserve - 16)
+    );
+    const contextOutputCeiling = Math.max(
+      16,
+      contextLimit - safetyReserve - minimumPromptBudget
+    );
     const outputTokens = Math.max(16, Math.min(
       Number(requestedMaxTokens) || 512,
-      outputCeiling,
+      requestedOutputCeiling,
       modelOutputLimit,
-      contextLimit - 256
+      contextOutputCeiling
     ));
 
     const promptCeiling = compact
       ? contextLimit - outputTokens - 768
       : isAnonymous ? 3800 : Math.floor(contextLimit * 0.72);
-    const promptTokens = Math.max(256, Math.min(
+    const promptTokens = Math.max(minimumPromptBudget, Math.min(
       promptCeiling,
-      contextLimit - outputTokens - 384
+      contextLimit - outputTokens - safetyReserve
     ));
+    const fittedMessages = fitHordeMessages(requestMessages, promptTokens);
+    const estimatedPromptTokens = estimatePromptTokens(fittedMessages);
 
     return {
       modelCard,
-      messages: fitHordeMessages(requestMessages, promptTokens),
+      messages: fittedMessages,
       maxTokens: outputTokens,
-      estimatedPromptTokens: estimatePromptTokens(
-        fitHordeMessages(requestMessages, promptTokens)
-      ),
-      contextLimit
+      estimatedPromptTokens,
+      contextLimit,
+      promptBudget: promptTokens
     };
   }
 
+  function refreshHordePayloadForAttempt(payload, requestMessages, requestedMaxTokens, compact = false) {
+    const budget = getHordeRequestBudget(requestMessages, requestedMaxTokens, compact);
+    payload.model = cfg.model;
+    payload.messages = budget.messages;
+    payload.max_tokens = budget.maxTokens;
+    return budget;
+  }
+
+  // Send one completion request.
   // Send one completion request.
   async function sendCompletion(requestMessages, maxTokens, compact = false, onStream = null) {
     const streaming = typeof onStream === 'function';
@@ -7859,24 +7929,11 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       'X-Title': 'NEXORA'
     };
 
-    let finalMessages = requestMessages;
-    let finalMaxTokens = maxTokens;
-
-    if (provider === 'aihorde') {
-      const budget = getHordeRequestBudget(requestMessages, maxTokens, compact);
-      finalMessages = budget.messages;
-      finalMaxTokens = budget.maxTokens;
-      console.info(
-        `NEXORA AI Horde budget · model context ${budget.contextLimit}, ` +
-        `estimated prompt ${budget.estimatedPromptTokens}, output ${finalMaxTokens}`
-      );
-    }
-
     const payload = {
       model: cfg.model,
-      messages: finalMessages,
+      messages: requestMessages,
       stream: streaming,
-      max_tokens: finalMaxTokens,
+      max_tokens: maxTokens,
       temperature: getNexoraGenerationTemperature(
         provider,
         latestUserText,
@@ -7921,19 +7978,29 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     let minimalPayloadRetried = false;
 
     for (let attempt = 0; ; attempt++) {
-// Keep the outgoing payload synchronized when AI Horde rotates workers.
-payload.model = cfg.model;
+      // Rebuild the budget for every attempt: a rotated model may have a
+      // much smaller context window than the model used for the first request.
+      payload.model = cfg.model;
+      if (provider === 'aihorde') {
+        const budget = refreshHordePayloadForAttempt(
+          payload,
+          requestMessages,
+          maxTokens,
+          compact
+        );
+        console.info(
+          `NEXORA AI Horde budget · model context ${budget.contextLimit}, ` +
+          `estimated prompt ${budget.estimatedPromptTokens}, output ${budget.maxTokens}`
+        );
+        console.info(
+          '[NEXORA] AI HORDE MODEL ACTUALLY SENT:',
+          payload.model,
+          '| attempt:',
+          attempt + 1
+        );
+      }
 
-if (provider === 'aihorde') {
-  console.info(
-    '[NEXORA] AI HORDE MODEL ACTUALLY SENT:',
-    payload.model,
-    '| attempt:',
-    attempt + 1
-  );
-}
-
-try {
+      try {
         const response = await fetch(cfg.url, {
           method: 'POST',
           signal,
@@ -7966,6 +8033,9 @@ try {
         const code = String(error?.code || '');
         const parameter = String(error?.param || '').toLowerCase();
         if (provider === 'aihorde') {
+          // A dispatched worker may have a lower ceiling than /models reports.
+          // Retain its explicit context limit for this model's compact retry.
+          rememberHordeWorkerContextLimit(cfg.model, `${code} ${message}`);
           console.warn('[NEXORA AI Horde] Request failed:', {
             status: Number(error?.status) || null,
             code: code || null,
