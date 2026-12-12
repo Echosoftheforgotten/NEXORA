@@ -14616,227 +14616,258 @@ if (navigationTarget) window.setTimeout(renderConversation, 0);
 
 </script>
 
-<!-- Paste this complete style block immediately before </body> in index.html. -->
-<style id="nexora-mobile-responsive-fix-v1">
-/* V22 mobile layout hardening: keep desktop layout unchanged. */
+<!-- NEXORA V23 UI repair: paste this complete block immediately BEFORE the final </body> tag in index.html. -->
+<style id="nexora-v23-ui-repair">
+/* Keep Voice inside Settings instead of opening a clipped floating popover. */
+.nx-advanced-panel {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.nx-advanced-grid .nx-voice-menu {
+  display: grid !important;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100% !important;
+  min-width: 0 !important;
+}
+.nx-voice-menu {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+}
+.nx-voice-menu-button {
+  width: 100% !important;
+  min-width: 0;
+  min-height: 36px;
+  justify-content: center;
+}
+.nx-voice-panel {
+  position: static !important;
+  inset: auto !important;
+  left: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: none !important;
+  display: block;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0;
+  max-height: none !important;
+  overflow: visible !important;
+  box-sizing: border-box;
+  margin: 10px 0 0 !important;
+  padding: 12px 0 0 !important;
+  border: 0 !important;
+  border-top: 1px solid var(--line, #ddd) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.nx-voice-panel[hidden] {
+  display: none !important;
+}
+.nx-voice-settings {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+}
+.nx-voice-field,
+.nx-voice-field select {
+  min-width: 0;
+  max-width: 100%;
+}
+.nx-voice-panel-header {
+  margin-bottom: 10px;
+}
+
+/* A labelled appearance control is shown inside phone Settings. */
+.nx-mobile-appearance {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 9px;
+  background: var(--panel, #fff);
+  color: var(--muted, #777);
+  font-size: 10px;
+}
+.nx-mobile-appearance #themeBtn {
+  width: 35px !important;
+  min-width: 35px !important;
+  height: 35px !important;
+  margin: 0 !important;
+  flex: 0 0 auto;
+}
+
+/* Desktop: the Settings panel owns the scroll area when Voice expands. */
+@media (min-width: 761px) {
+  .nx-advanced-panel {
+    max-height: min(72vh, 520px);
+    overflow-y: auto;
+  }
+}
+
+/* Phones: one compact, swipeable toolbar row; secondary controls stay in Settings. */
 @media (max-width: 760px) {
-  .app { height: 100vh; height: 100dvh; min-height: 0; }
-  .main, .main-scroll { min-width: 0; min-height: 0; }
-
-  .main-scroll {
-    overscroll-behavior-y: contain;
-    -webkit-overflow-scrolling: touch;
-    padding-left: max(12px, env(safe-area-inset-left));
-    padding-right: max(12px, env(safe-area-inset-right));
-    padding-bottom: 16px;
-  }
-
-  .sidebar {
-    width: min(var(--sidebar-w), calc(100vw - 40px));
-    min-width: 0;
-    max-width: calc(100vw - 40px);
-    height: 100vh;
-    height: 100dvh;
-    padding-top: max(16px, env(safe-area-inset-top));
-    padding-bottom: max(12px, env(safe-area-inset-bottom));
-  }
-
-  .topbar {
-    gap: 7px;
-    padding-left: max(10px, env(safe-area-inset-left));
-    padding-right: max(10px, env(safe-area-inset-right));
-  }
-
-  .top-left, .top-right { min-width: 0; gap: 6px; }
-
-  .composer-wrap {
-    width: calc(100% - 20px);
-    max-width: 790px;
-    min-width: 0;
-    margin-left: auto;
-    margin-right: auto;
-    margin-bottom: max(10px, env(safe-area-inset-bottom));
-  }
-
-  .composer { min-width: 0; }
-
-  /* Overrides later V22 nowrap!important rules that prevent phone wrapping. */
-  .composer-bottom {
-    display: flex !important;
-    flex-direction: column !important;
-    flex-wrap: nowrap !important;
-    align-items: stretch !important;
-    justify-content: flex-start !important;
-    gap: 8px !important;
-  }
-
-  .composer-tools {
-    display: flex !important;
-    flex: 0 1 auto !important;
-    width: 100% !important;
+  .composer,
+  .composer-bottom,
+  .composer-tools,
+  .send-row {
     min-width: 0 !important;
     max-width: 100% !important;
-    flex-wrap: wrap !important;
-    align-items: center !important;
-    align-content: flex-start !important;
-    justify-content: flex-start !important;
-    gap: 6px !important;
+  }
+  .composer-tools {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    white-space: nowrap !important;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 1px;
+  }
+  .composer-tools::-webkit-scrollbar {
+    display: none;
+  }
+  .composer-tools > * {
+    flex: 0 0 auto !important;
+    white-space: nowrap;
+  }
+  .nx-depth-wrap select,
+  #nexoraDepth {
+    width: 100px !important;
+    min-width: 88px !important;
+    max-width: 100px !important;
+  }
+  .nx-setup-button {
+    white-space: nowrap !important;
+    flex: 0 0 auto !important;
+  }
+  .nx-advanced-panel {
+    max-height: min(68dvh, 500px) !important;
+    width: min(390px, calc(100vw - 20px)) !important;
+    max-width: calc(100vw - 20px) !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  .nx-voice-panel {
+    position: static !important;
+    width: 100% !important;
+    max-height: none !important;
     overflow: visible !important;
   }
-
-  .composer-tools > * {
-    flex: 0 1 auto !important;
-    min-width: 0 !important;
-    max-width: 100% !important;
-  }
-
-  .composer-tools > .nx-depth-wrap {
-    width: auto !important;
-    min-width: 0 !important;
-    max-width: 100% !important;
-  }
-
-  .nx-depth-wrap, .nx-provider-wrap, .nx-text-style-wrap {
-    flex: 0 1 auto !important;
-    min-width: 0 !important;
-    max-width: 100% !important;
-  }
-
-  .nx-depth-wrap select,
-  .nx-text-style-wrap select,
-  .nx-provider-wrap button {
-    height: 36px !important;
-    max-width: 112px !important;
-  }
-
-  #nexoraDepth {
-    width: auto !important;
-    min-width: 88px !important;
-    max-width: 112px !important;
-  }
-
-  #nexoraCodingMode {
-    width: 48px !important;
-    min-width: 48px !important;
-    max-width: 60px !important;
-  }
-
-  .tool-btn, .nx-setup-button, .nx-advanced-trigger,
-  .nx-voice-menu-button, .nx-voice-mic, .nx-workspace-button {
-    min-height: 36px !important;
-  }
-
-  .send-row {
-    display: flex !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    flex: 0 0 auto !important;
-    align-items: center !important;
-    justify-content: flex-end !important;
-    margin: 0 !important;
-  }
-
-  .message, .message-body { min-width: 0; }
-  .message-body { overflow-wrap: anywhere; }
-  .nx-markdown pre { max-width: 100%; overflow-x: auto; }
-  .nx-markdown table { display: block; max-width: 100%; overflow-x: auto; }
-
-  .nx-advanced-panel {
-    position: fixed !important;
-    left: 50% !important;
-    right: auto !important;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 142px) !important;
-    transform: translateX(-50%) !important;
-    width: min(390px, calc(100vw - 24px)) !important;
-    max-width: calc(100vw - 24px) !important;
-    max-height: min(65dvh, 440px) !important;
-    overflow-y: auto !important;
-  }
-
-  .nx-voice-panel {
-    position: fixed !important;
-    left: 50% !important;
-    right: auto !important;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 142px) !important;
-    transform: translateX(-50%) !important;
-    width: min(340px, calc(100vw - 24px)) !important;
-    max-width: calc(100vw - 24px) !important;
-    max-height: min(58dvh, 390px) !important;
-    overflow-y: auto !important;
-  }
-
-  .modal-backdrop {
-    padding: max(12px, env(safe-area-inset-top)) 12px
-             max(12px, env(safe-area-inset-bottom));
-    overflow-y: auto;
-  }
-
-  .modal {
-    max-height: calc(100dvh - 32px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
 }
-
-@media (max-width: 430px) {
-  .topbar { padding-left: 10px; padding-right: 10px; }
-  .crumb { max-width: calc(100vw - 118px); }
-  .mobile-menu { width: 40px; height: 40px; }
-
-  .welcome { margin: 34px auto 24px; }
-  .welcome-copy { margin: 12px auto 20px; }
-  .conversation { margin: 22px auto 18px; gap: 20px; }
-  .message { gap: 8px; }
-  .message-body { max-width: calc(100% - 34px); }
-  .message.user .message-body { padding: 10px 12px; font-size: 14px; }
-
-  .composer-wrap {
-    width: calc(100% - 16px);
-    margin-bottom: max(10px, env(safe-area-inset-bottom));
-  }
-
-  .composer { padding: 10px; border-radius: 16px; }
-
-  #promptInput {
-    font-size: 16px;
-    line-height: 1.5;
-    min-height: 52px;
-  }
-
-  .composer-tools { gap: 6px 5px !important; }
-  .nx-depth-wrap select { max-width: 108px !important; }
-  .nx-response-length-wrap select { max-width: 76px !important; }
-  .nx-setup-button { padding: 0 8px !important; }
-  .nx-advanced-panel { width: min(340px, calc(100vw - 24px)) !important; }
-
-  .modal-backdrop { padding: 12px; }
-
-  .modal {
-    width: 100%;
-    max-width: 100%;
-    max-height: calc(100dvh - 24px);
-    padding: 17px;
-  }
-
-  .modal-actions { flex-wrap: wrap; }
-  .nx-hub-grid { grid-template-columns: 1fr; }
-}
-
 @media (max-width: 360px) {
-  .composer-tools { column-gap: 4px !important; row-gap: 5px !important; }
-  .tool-btn { padding-left: 6px; padding-right: 6px; }
-  .nx-depth-wrap select { max-width: 98px !important; }
-  #nexoraDepth { min-width: 80px !important; max-width: 98px !important; }
-  .nx-setup-button { font-size: 10px !important; }
-}
-
-@media (orientation: landscape) and (max-height: 500px) and (max-width: 900px) {
-  .welcome { margin: 18px auto 20px; }
-  .composer textarea { max-height: 120px; }
-  .nx-advanced-panel, .nx-voice-panel { max-height: 55dvh !important; }
+  #nexoraDepth {
+    width: 90px !important;
+    min-width: 82px !important;
+    max-width: 90px !important;
+  }
 }
 </style>
 
+<script id="nexora-v23-ui-repair-script">
+(() => {
+  'use strict';
+
+  const voiceMenu = document.querySelector('.nx-voice-menu');
+  const voiceButton = voiceMenu?.querySelector('.nx-voice-menu-button');
+  const voicePanel = voiceMenu?.querySelector('.nx-voice-panel');
+  const advancedGrid = document.querySelector('.nx-advanced-grid');
+  const advancedPanel = document.querySelector('.nx-advanced-panel');
+  const toolbar = document.querySelector('.composer-tools');
+  const codingSelect = document.getElementById('nexoraCodingMode');
+  const codingWrap = codingSelect?.closest('.nx-depth-wrap');
+  const setupButton = document.querySelector('.nx-setup-button');
+  const themeButton = document.getElementById('themeBtn');
+
+  if (!advancedGrid || !advancedPanel || !toolbar) return;
+
+  const themeButtonHome = themeButton?.parentElement || null;
+  const themeButtonNext = themeButton?.nextSibling || null;
+
+  const appearanceWrap = document.createElement('div');
+  appearanceWrap.className = 'nx-mobile-appearance';
+  const appearanceLabel = document.createElement('span');
+  appearanceLabel.textContent = 'Appearance';
+  appearanceWrap.appendChild(appearanceLabel);
+
+  if (voiceMenu && voiceMenu.parentElement !== advancedGrid) {
+    advancedGrid.appendChild(voiceMenu);
+  }
+  if (voiceButton && voicePanel) {
+    voiceButton.textContent = 'Voice';
+    voiceButton.setAttribute('aria-controls', 'nxVoiceSettingsPanel');
+    voiceButton.setAttribute('aria-label', 'Show voice settings');
+    voicePanel.id = 'nxVoiceSettingsPanel';
+    voicePanel.setAttribute('role', 'region');
+    voicePanel.setAttribute('aria-label', 'Voice settings');
+
+    voiceButton.addEventListener('click', () => {
+      requestAnimationFrame(() => {
+        if (voicePanel.hidden) return;
+        const panelRect = advancedPanel.getBoundingClientRect();
+        const voiceRect = voicePanel.getBoundingClientRect();
+        const overflow = voiceRect.bottom - panelRect.bottom;
+        if (overflow > 0) advancedPanel.scrollTop += overflow + 12;
+      });
+    });
+  }
+
+  const mobileQuery = window.matchMedia('(max-width: 760px)');
+
+  function syncResponsiveSettings() {
+    if (mobileQuery.matches) {
+      if (codingWrap && codingWrap.parentElement !== advancedGrid) {
+        advancedGrid.appendChild(codingWrap);
+      }
+      if (themeButton) {
+        if (themeButton.parentElement !== appearanceWrap) {
+          appearanceWrap.appendChild(themeButton);
+        }
+        if (appearanceWrap.parentElement !== advancedGrid) {
+          advancedGrid.appendChild(appearanceWrap);
+        }
+      }
+    } else {
+      appearanceWrap.remove();
+
+      if (
+        themeButton &&
+        themeButtonHome &&
+        themeButton.parentElement !== themeButtonHome
+      ) {
+        const restoreBefore =
+          themeButtonNext && themeButtonNext.parentNode === themeButtonHome
+            ? themeButtonNext
+            : null;
+        themeButtonHome.insertBefore(themeButton, restoreBefore);
+      }
+
+      if (codingWrap && codingWrap.parentElement !== toolbar) {
+        toolbar.insertBefore(
+          codingWrap,
+          setupButton && setupButton.parentElement === toolbar
+            ? setupButton
+            : null
+        );
+      }
+    }
+  }
+
+  syncResponsiveSettings();
+  if (typeof mobileQuery.addEventListener === 'function') {
+    mobileQuery.addEventListener('change', syncResponsiveSettings);
+  } else if (typeof mobileQuery.addListener === 'function') {
+    mobileQuery.addListener(syncResponsiveSettings);
+  }
+})();
+</script>
 
 </body>
 </html>
