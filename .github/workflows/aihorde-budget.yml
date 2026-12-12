@@ -1,0 +1,30 @@
+name: NEXORA regression tests
+
+on:
+  push:
+    branches:
+      - main
+      - 'fix/**'
+    paths:
+      - 'index.html'
+      - 'tests/**'
+      - '.github/workflows/aihorde-budget.yml'
+  pull_request:
+    paths:
+      - 'index.html'
+      - 'tests/**'
+      - '.github/workflows/aihorde-budget.yml'
+  workflow_dispatch:
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run NEXORA regression tests
+        run: node --test tests/*.test.cjs
