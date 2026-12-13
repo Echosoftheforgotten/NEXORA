@@ -2242,7 +2242,7 @@ try {
   connectors for PubMed, PubChem, UniProt, DataCite, Hugging Face, GitLab,
   Library of Congress, The Met, Eurostat, Spaceflight News, Gutendex,
   DuckDuckGo Instant Answers, ISS tracking, Nager.Date and Sunrise-Sunset. Gemini uses
-  only the free-tier gemini-3.1-flash-lite model and requires an unbilled project.
+  only the free-tier gemini-3.5-flash-lite model and requires an unbilled project.
   This build retains the 210-source general research network and adds 100 HTML/front-end specialist API endpoints, plus WPT, Mozilla Bugzilla, OpenAdvisories and PageSpeed specialist adapters.
   The HTML layer uses public endpoints without user API keys; provider fair-use limits and CORS policies still apply.
   Public GET research calls can retry through cors.dev when a file:// null-origin
@@ -5593,6 +5593,11 @@ updateNexoraVoiceToggle();
     return persisted;
   }
 
+  // Gemini 3.5 Flash-Lite: stable GA model with a 1M-token input window and 65,536-token output cap.
+  const GEMINI_MODEL_ID = 'gemini-3.5-flash-lite';
+  const GEMINI_INPUT_TOKEN_LIMIT = 1048576;
+  const GEMINI_OUTPUT_TOKEN_LIMIT = 65536;
+
   async function validateProviderKey(provider, key) {
     if (!String(key || '').trim()) return { ok: true, skipped: true };
     const controller = new AbortController();
@@ -5606,7 +5611,7 @@ updateNexoraVoiceToggle();
         url = 'https://aihorde.net/api/v2/find_user';
         headers = { apikey: key, 'Client-Agent': 'NEXORA:13.0:local-app', Accept: 'application/json' };
       } else if (provider === 'gemini') {
-        url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite';
+        url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite';
         headers = { 'x-goog-api-key': key, Accept: 'application/json' };
       } else return { ok: false, message: 'Unknown provider.' };
       const response = await fetch(url, { method: 'GET', headers, signal: controller.signal, cache: 'no-store' });
@@ -5636,7 +5641,7 @@ const PROVIDERS = {
   },
 
   gemini: {
-    label: 'Gemini 3.1 Flash-Lite · Free Tier Only',
+    label: 'Gemini 3.5 Flash-Lite · Free Tier Only',
     free: 'Free-tier project only · no billing account',
     url: 'https://aistudio.google.com/app/apikey'
   },
@@ -6686,7 +6691,7 @@ function saveChat(chats, chat) {
         ['Creative task detection', classifyNexoraTextTask('Write a short story about a lighthouse') === 'creative'],
         ['Coding task detection', classifyNexoraTextTask('Fix this JavaScript function') === 'coding'],
         ['Editing task detection', classifyNexoraTextTask('Rewrite this paragraph clearly') === 'editing'],
-        ['Output budget bounds', [getNexoraOutputTokenBudget('openrouter', 'Explain the topic'), getNexoraOutputTokenBudget('gemini', 'Write a complete single-file HTML project'), getNexoraOutputTokenBudget('gemini', 'Explain the topic')].every(value => Number.isFinite(value) && value >= 1200 && value <= 16384)],
+        ['Output budget bounds', [getNexoraOutputTokenBudget('openrouter', 'Explain the topic'), getNexoraOutputTokenBudget('gemini', 'Write a complete single-file HTML project'), getNexoraOutputTokenBudget('gemini', 'Explain the topic')].every(value => Number.isFinite(value) && value >= 1200 && value <= 65536)],
         ['Gemini continuation detection', needsNexoraContinuation('Create a complete HTML file', '<!doctype html><html><body>unfinished', 'STOP')],
         ['Continuation merge', mergeNexoraContinuation('The first sentence is complete.', 'The first sentence is complete. A new sentence follows.') .includes('A new sentence follows.')]
       ];
@@ -6903,7 +6908,7 @@ function setBusy(value) {
           <option value="auto">Auto · Free AI routing</option>
           <option value="aihorde">AI Horde · Free AI</option>
           <option value="openrouter">OpenRouter · Free Models Only</option>
-          <option value="gemini">Gemini 3.1 Flash-Lite · Free Tier Only</option>
+          <option value="gemini">Gemini 3.5 Flash-Lite · Free Tier Only</option>
           <option value="nexora_native">NEXORA Native · Independent local model</option>
         </select>
       </div>
@@ -6976,7 +6981,7 @@ function setBusy(value) {
         />
         <div class="nx-modal-note">
           <a class="nx-inline-link" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get a Gemini API key</a>
-          · Fixed model: <code>gemini-3.1-flash-lite</code> (free-tier model).
+          · Model: <code>gemini-3.5-flash-lite</code> · 1M context · up to 65,536 output tokens.
         </div>
         <label style="display:flex;align-items:flex-start;gap:8px;font-weight:500;line-height:1.45">
           <input id="nxGeminiFreeConfirm" type="checkbox" style="width:auto;margin-top:2px;flex:none" />
@@ -7282,6 +7287,19 @@ function updateProviderLabels() {
         data?.detail ||
         '';
       const retryAfter = response.headers?.get?.('Retry-After');
+      const retrySeconds = retryAfter == null ? NaN : Number(retryAfter);
+      const retryDate = retryAfter && !Number.isFinite(retrySeconds) ? Date.parse(retryAfter) : NaN;
+      const retryInfo = Array.isArray(apiError.details)
+        ? apiError.details.find(item => /RetryInfo$/.test(String(item?.['@type'] || '')))
+        : null;
+      const retryDelayMatch = String(retryInfo?.retryDelay || '').match(/^(\d+(?:\.\d+)?)s$/);
+      const retryAfterMs = Number.isFinite(retrySeconds)
+        ? Math.max(0, retrySeconds * 1000)
+        : Number.isFinite(retryDate)
+          ? Math.max(0, retryDate - Date.now())
+          : retryDelayMatch
+            ? Math.max(0, Number(retryDelayMatch[1]) * 1000)
+            : null;
       const detail = [
         errorCode ? `code ${errorCode}` : '',
         errorParam ? `parameter ${errorParam}` : '',
@@ -7289,13 +7307,15 @@ function updateProviderLabels() {
       ].filter(Boolean).join(' · ') || `${label} returned HTTP ${response.status}`;
       const error = new Error(
         `${detail} (HTTP ${response.status})` +
-        (retryAfter ? ` · Retry-After: ${retryAfter}s` : '')
+        (retryAfter ? ` · Retry-After: ${retryAfter}` : '')
       );
       error.status = response.status;
       error.code = errorCode;
       error.param = errorParam;
       error.metadata = apiError.metadata || data?.metadata || null;
-      error.retryAfter = retryAfter ? Number(retryAfter) : null;
+      error.details = Array.isArray(apiError.details) ? apiError.details : [];
+      error.retryAfter = Number.isFinite(retrySeconds) ? retrySeconds : null;
+      error.retryAfterMs = retryAfterMs;
       error.shouldRetry = response.headers?.get?.('x-should-retry') !== 'false';
       throw error;
     }
@@ -7313,14 +7333,23 @@ function updateProviderLabels() {
     if (contentType && !contentType.includes('text/event-stream')) {
       const packet = await readJsonResponse(response, label);
       const candidate = packet?.candidates?.[0];
-      const answer = (candidate?.content?.parts || []).map(part => part?.text || '').join('').trim();
-      if (!answer) {
+      const answer = (candidate?.content?.parts || [])
+        .filter(part => typeof part?.text === 'string')
+        .map(part => part.text).join('');
+      if (!answer.trim()) {
+        if (candidate?.finishReason === 'MAX_TOKENS') {
+          throw new Error(`${label} exhausted its output budget before returning visible text. Try a shorter prompt or a lower response-length setting.`);
+        }
         throw new Error(packet?.promptFeedback?.blockReason
           ? `${label} blocked this prompt (${packet.promptFeedback.blockReason}).`
           : `${label} returned an empty response.`);
       }
       if (typeof onUpdate === 'function') onUpdate(answer);
-      return { answer, finishReason: candidate?.finishReason || 'STOP' };
+      return {
+        answer: answer.trim(),
+        finishReason: candidate?.finishReason || 'STOP',
+        usageMetadata: packet?.usageMetadata || null
+      };
     }
 
     const reader = response.body?.getReader?.();
@@ -7330,6 +7359,7 @@ function updateProviderLabels() {
     let answer = '';
     let finishReason = 'STOP';
     let blockReason = '';
+    let usageMetadata = null;
 
     function consumeEvent(eventText) {
       const dataLines = eventText.split(/\r?\n/)
@@ -7338,14 +7368,30 @@ function updateProviderLabels() {
       if (!dataLines.length) return;
       const raw = dataLines.join('\n').trim();
       if (!raw || raw === '[DONE]') return;
+
       let packet;
-      try { packet = JSON.parse(raw); }
-      catch (error) { throw new Error(`${label} sent an invalid stream event: ${String(error?.message || error)}`); }
-      if (packet?.error) throw new Error(String(packet.error.message || packet.error.status || 'Gemini stream error'));
+      try {
+        packet = JSON.parse(raw);
+      } catch (error) {
+        throw new Error(`${label} sent an invalid stream event: ${String(error?.message || error)}`);
+      }
+
+      if (packet?.error) {
+        const apiError = packet.error;
+        const error = new Error(String(apiError.message || apiError.status || 'Gemini stream error'));
+        error.status = Number(apiError.code) || 0;
+        error.code = apiError.status || '';
+        error.details = Array.isArray(apiError.details) ? apiError.details : [];
+        throw error;
+      }
+
       blockReason = packet?.promptFeedback?.blockReason || blockReason;
+      usageMetadata = packet?.usageMetadata || usageMetadata;
       for (const candidate of packet?.candidates || []) {
         if (candidate?.finishReason) finishReason = candidate.finishReason;
-        const piece = (candidate?.content?.parts || []).map(part => part?.text || '').join('');
+        const piece = (candidate?.content?.parts || [])
+          .filter(part => typeof part?.text === 'string')
+          .map(part => part.text).join('');
         if (piece) {
           answer += piece;
           if (typeof onUpdate === 'function') onUpdate(answer);
@@ -7358,15 +7404,17 @@ function updateProviderLabels() {
         if (signal?.aborted) throw new DOMException('Request stopped', 'AbortError');
         const { value, done } = await reader.read();
         buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+
         let boundary;
         while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
           const eventText = buffer.slice(0, boundary.index);
           buffer = buffer.slice(boundary.index + boundary[0].length);
           consumeEvent(eventText);
         }
+
         if (done) break;
       }
-      // Flush any incomplete UTF-8 sequence retained by the streaming decoder.
+
       buffer += decoder.decode();
       if (buffer.trim()) consumeEvent(buffer);
     } catch (error) {
@@ -7377,13 +7425,106 @@ function updateProviderLabels() {
     }
 
     if (!answer.trim()) {
+      if (finishReason === 'MAX_TOKENS') {
+        throw new Error(`${label} exhausted its output budget before returning visible text. Try a shorter prompt or a lower response-length setting.`);
+      }
       throw new Error(blockReason
         ? `${label} blocked this prompt (${blockReason}).`
         : `${label} returned an empty streaming response.`);
     }
-    return { answer: answer.trim(), finishReason };
+
+    return { answer: answer.trim(), finishReason, usageMetadata };
   }
 
+  function getGeminiErrorText(error) {
+    let details = '';
+    try { details = JSON.stringify(error?.details || []); } catch (_) {}
+    let metadata = '';
+    try { metadata = JSON.stringify(error?.metadata || {}); } catch (_) {}
+    return `${String(error?.message || error || '')} ${String(error?.code || '')} ${details} ${metadata}`;
+  }
+
+  function isGeminiDailyQuotaError(error) {
+    return /(?:daily|per.?day|requests?_per_day|requests per day|\bRPD\b|generate_content_free_tier_requests|daily quota)/i
+      .test(getGeminiErrorText(error));
+  }
+
+  function isRetryableGeminiError(error, attempt) {
+    if (error?.name === 'AbortError' || error?.shouldRetry === false) return false;
+    const status = Number(error?.status) || 0;
+    if (status === 429) {
+      if (isGeminiDailyQuotaError(error)) return false;
+      return attempt === 0 && (error?.retryAfterMs == null || error.retryAfterMs <= 12000);
+    }
+    if ([500, 502, 503, 504].includes(status)) {
+      return attempt < 2 && (error?.retryAfterMs == null || error.retryAfterMs <= 12000);
+    }
+    if (!status && attempt === 0 &&
+        /failed to fetch|networkerror|network request failed|load failed|temporarily unavailable/i
+          .test(String(error?.message || error))) return true;
+    return false;
+  }
+
+  function getGeminiRetryDelay(error, attempt) {
+    if (Number.isFinite(Number(error?.retryAfterMs))) {
+      return Math.max(250, Math.min(10000, Number(error.retryAfterMs)));
+    }
+    return Math.min(5000, 900 * (2 ** attempt)) + Math.floor(Math.random() * 250);
+  }
+
+  function waitForGeminiRetry(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(new DOMException('Request stopped', 'AbortError'));
+      const timer = setTimeout(() => {
+        signal?.removeEventListener?.('abort', onAbort);
+        resolve();
+      }, ms);
+      function onAbort() {
+        clearTimeout(timer);
+        signal?.removeEventListener?.('abort', onAbort);
+        reject(new DOMException('Request stopped', 'AbortError'));
+      }
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+    });
+  }
+
+  async function fetchGeminiResponse(endpoint, apiKey, payload, streaming, signal) {
+    let attempt = 0;
+    while (true) {
+      if (signal?.aborted) throw new DOMException('Request stopped', 'AbortError');
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+            'Accept': streaming ? 'text/event-stream' : 'application/json'
+          },
+          body: JSON.stringify(payload)
+        });
+        if (!response.ok) await readJsonResponse(response, 'Google Gemini');
+        return response;
+      } catch (error) {
+        if (signal?.aborted || error?.name === 'AbortError') {
+          throw new DOMException('Request stopped', 'AbortError');
+        }
+        if (!isRetryableGeminiError(error, attempt)) {
+          const message = getGeminiErrorText(error);
+          if (Number(error?.status) === 429 && isGeminiDailyQuotaError(error)) {
+            error.message = `Gemini's daily request quota has been reached for this Google project. NEXORA stopped retrying so it does not waste requests. ${message}`;
+          } else if (Number(error?.status) === 429) {
+            error.message = `Gemini's project rate limit was reached. NEXORA did not switch to paid usage. ${message}`;
+          }
+          throw error;
+        }
+        const delay = getGeminiRetryDelay(error, attempt);
+        attempt++;
+        setWorkingForActiveChat(`Gemini is temporarily busy · safe retry ${attempt}/2 in ${(delay / 1000).toFixed(1)}s…`);
+        await waitForGeminiRetry(delay, signal);
+      }
+    }
+  }
   function needsNexoraContinuation(promptText, answerText, finishReason) {
     if (String(finishReason || '').toUpperCase() === 'MAX_TOKENS') return true;
     const prompt = String(promptText || '');
@@ -7414,72 +7555,353 @@ function updateProviderLabels() {
     return before + (/\s$/.test(before) || /^\s/.test(after) ? '' : '\n') + after;
   }
 
+  function getGeminiThinkingLevel(promptText, isCoding = false) {
+    const prompt = String(promptText || '');
+    const lower = prompt.toLowerCase();
+    const longArtifact =
+      /\b(?:full|complete|entire|whole|single[- ]file|standalone)\b.{0,70}\b(?:html|website|web app|application|project|script|code|document|report)\b|\b(?:html|website|web app|application|project|script|code|document|report)\b.{0,70}\b(?:full|complete|entire|whole|single[- ]file|standalone)\b/i
+        .test(prompt);
+    const explicitlyDeep =
+      /\b(?:deeply|in depth|in-depth|step by step|step-by-step|multi[- ]step|reason through|thoroughly|comprehensively|debug|audit|investigate|architecture|refactor|optimi[sz]e)\b/i
+        .test(prompt);
+    const simple =
+      /\b(?:quick|brief|one sentence|one word|just define|what does .{1,45} mean|translate|spell(?:ing)?|capital of|current time)\b/i
+        .test(prompt);
+
+    if (longArtifact || (isCoding && explicitlyDeep)) return 'HIGH';
+    if (isCoding || explicitlyDeep ||
+        ['research', 'planning', 'comparison'].includes(classifyNexoraTextTask(prompt)) ||
+        getNexoraTextStyle() === 'detailed' ||
+        getNexoraResponseLength() === 'max') return 'MEDIUM';
+    if (simple || getNexoraResponseLength() === 'short') return 'LOW';
+    return 'LOW';
+  }
+
+  function normalizeGeminiContents(messages) {
+    const lastUserIndex = messages.reduce(
+      (last, message, index) => message?.role === 'user' ? index : last,
+      -1
+    );
+    if (lastUserIndex < 0) throw new Error('Gemini needs a user message to answer.');
+
+    const normalized = [];
+    for (const message of messages.slice(0, lastUserIndex + 1)) {
+      if (!message || message.role === 'system') continue;
+      const role = message.role === 'assistant' ? 'model' : 'user';
+      const text = String(message.content || '');
+      if (!text.trim()) continue;
+
+      const previous = normalized[normalized.length - 1];
+      if (previous && previous.role === role) {
+        previous.parts[0].text += `\n\n${text}`;
+      } else {
+        normalized.push({ role, parts: [{ text }] });
+      }
+    }
+
+    // GenerateContent expects the conversation to begin with a user turn.
+    while (normalized.length && normalized[0].role === 'model') normalized.shift();
+    // Gemini 3.5 Flash-Lite rejects requests whose final turn is a model turn.
+    while (normalized.length && normalized[normalized.length - 1].role === 'model') normalized.pop();
+    if (!normalized.length || normalized[normalized.length - 1].role !== 'user') {
+      throw new Error('Gemini conversation history could not be normalized into a user-ending turn.');
+    }
+    return normalized;
+  }
+
+  async function countGeminiInputTokens(system, contents, apiKey, signal) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL_ID}:countTokens`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey, Accept: 'application/json' },
+      body: JSON.stringify({
+        generateContentRequest: {
+          model: `models/${GEMINI_MODEL_ID}`,
+          systemInstruction: { parts: [{ text: system }] },
+          contents
+        }
+      })
+    });
+    const data = await readJsonResponse(response, 'Gemini token counter');
+    const total = Number(data?.totalTokens ?? data?.total_tokens);
+    return Number.isFinite(total) && total >= 0 ? total : null;
+  }
+
+  function compactGeminiHistory(contents, targetTokens, startingTokenEstimate) {
+    const compacted = contents.slice();
+    const excerpts = [];
+    const startingTokens = Number(startingTokenEstimate) || 0;
+    let estimatedTokens = startingTokens;
+    let removedChars = 0;
+
+    while (estimatedTokens > targetTokens && compacted.length > 2) {
+      const first = compacted[0];
+      const second = compacted[1];
+      const removeCount = first?.role === 'user' && second?.role === 'model' ? 2 : 1;
+
+      // Remove only the oldest whole turn(s); always leave the latest user request.
+      if (compacted.length - removeCount < 1) break;
+      const removed = compacted.splice(0, removeCount);
+      for (const item of removed) {
+        const value = String(item?.parts?.[0]?.text || '');
+        removedChars += value.length;
+        if (excerpts.length < 36) {
+          const excerpt = value.length > 760
+            ? `${value.slice(0, 470)}\n[…middle omitted…]\n${value.slice(-240)}`
+            : value;
+          excerpts.push(`${item.role === 'model' ? 'Earlier assistant' : 'Earlier user'}: ${excerpt}`);
+        }
+      }
+      // Four characters/token is Google's published rough text estimate.
+      estimatedTokens = Math.max(0, startingTokens - Math.ceil(removedChars / 4));
+    }
+
+    if (excerpts.length && compacted.length) {
+      const firstUser = compacted.find(item => item.role === 'user');
+      if (firstUser) {
+        const historyNote =
+          '[Compressed excerpts from older conversation turns. Use only as background; the newest user request takes priority.]\n' +
+          excerpts.join('\n\n').slice(0, 12000);
+        firstUser.parts[0].text = `${historyNote}\n\n${firstUser.parts[0].text}`;
+      }
+    }
+
+    return { contents: compacted, removedChars, estimatedTokens };
+  }
+
+  async function prepareGeminiContents(system, contents, apiKey, signal, maxOutputTokens) {
+    const totalChars = system.length + contents.reduce(
+      (sum, item) => sum + String(item?.parts?.[0]?.text || '').length,
+      0
+    );
+    // Avoid a separate counting round-trip for ordinary chats. For large histories,
+    // use Google's tokenizer and keep a deliberate margin for request framing.
+    if (totalChars < 100000) return contents;
+
+    const targetTokens = GEMINI_INPUT_TOKEN_LIMIT - maxOutputTokens - 16384;
+    let tokenCount = null;
+    try {
+      tokenCount = await countGeminiInputTokens(system, contents, apiKey, signal);
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') throw error;
+      console.warn('[NEXORA Gemini] Optional input token preflight was unavailable; using a conservative text estimate.', error);
+    }
+
+    const estimatedTokens = tokenCount == null
+      ? Math.ceil(totalChars / 3.5)
+      : tokenCount;
+    if (estimatedTokens <= targetTokens) return contents;
+
+    const compacted = compactGeminiHistory(contents, targetTokens, estimatedTokens);
+    if (compacted.removedChars === 0) {
+      throw new Error(
+        `This Gemini request is too large for the 1,048,576-token context window after reserving ${maxOutputTokens.toLocaleString()} output tokens. Shorten the current message or split the attached source into smaller parts.`
+      );
+    }
+
+    let finalCount = null;
+    try {
+      finalCount = await countGeminiInputTokens(system, compacted.contents, apiKey, signal);
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') throw error;
+      console.warn('[NEXORA Gemini] Could not verify compacted history with the tokenizer; retaining the safety-margin estimate.', error);
+    }
+
+    const safeEstimate = finalCount == null
+      ? Math.ceil((system.length + compacted.contents.reduce(
+          (sum, item) => sum + String(item?.parts?.[0]?.text || '').length, 0
+        )) / 3.5)
+      : finalCount;
+
+    let finalContents = compacted.contents;
+    let totalRemovedChars = compacted.removedChars;
+    let verifiedEstimate = safeEstimate;
+
+    if (verifiedEstimate > targetTokens) {
+      const secondPass = compactGeminiHistory(finalContents, targetTokens, verifiedEstimate);
+      if (secondPass.removedChars > 0) {
+        finalContents = secondPass.contents;
+        totalRemovedChars += secondPass.removedChars;
+        try {
+          finalCount = await countGeminiInputTokens(system, finalContents, apiKey, signal);
+        } catch (error) {
+          if (signal?.aborted || error?.name === 'AbortError') throw error;
+          console.warn('[NEXORA Gemini] Final token-count verification was unavailable after the second history trim.', error);
+        }
+        verifiedEstimate = finalCount == null
+          ? Math.ceil((system.length + finalContents.reduce(
+              (sum, item) => sum + String(item?.parts?.[0]?.text || '').length, 0
+            )) / 3.5)
+          : finalCount;
+      }
+    }
+
+    if (verifiedEstimate > targetTokens) {
+      throw new Error(
+        `The latest Gemini message and its system instructions still exceed the safe input budget (${verifiedEstimate.toLocaleString()} estimated tokens). NEXORA preserved the current request rather than silently truncating it. Please split the source or remove some older context.`
+      );
+    }
+
+    console.info('[NEXORA Gemini] Compacted older conversation turns to preserve the current request and leave output headroom.', {
+      countedInputTokens: finalCount,
+      removedCharacters: totalRemovedChars,
+      remainingTurns: finalContents.length
+    });
+    return finalContents;
+  }
+
+  function buildGeminiContinuationPrompt(originalRequest, answer, continuationNumber, maxContinuations) {
+    const request = String(originalRequest || '');
+    const compactRequest = request.length <= 15000
+      ? request
+      : `${request.slice(0, 7200)}\n\n[Large source payload omitted from this continuation prompt; the first generation already processed it.]\n\n${request.slice(-7200)}`;
+
+    const headings = [...String(answer || '').matchAll(
+      /^\s{0,3}(?:#{1,6}\s+.+|<(?:h[1-6])\b[^>]*>.*?<\/(?:h[1-6])>)/gim
+    )].map(match => match[0].trim()).filter(Boolean).slice(0, 45);
+
+    const beginning = String(answer || '').slice(0, 1400);
+    const ending = String(answer || '').slice(-22000);
+
+    return [
+      'CONTINUE THE SAME GEMINI RESPONSE.',
+      `This is continuation ${continuationNumber} of at most ${maxContinuations}.`,
+      'Follow the original task and preserve all requirements, safety constraints, output format, names, code conventions, and requested ending.',
+      'Do not restart, repeat the answer, summarise it, or add unrelated sections. Output only genuinely new text after the final character shown in the previous-response ending.',
+      'If the original task asks for a complete file or document, finish the artifact and include its correct closing tags/markers.',
+      '',
+      'ORIGINAL USER REQUEST (compact continuity copy):',
+      compactRequest,
+      '',
+      'PREVIOUS RESPONSE OPENING (for topic and format continuity):',
+      beginning,
+      '',
+      'ALREADY STARTED / COMPLETED SECTION HEADINGS:',
+      headings.length ? headings.join('\n') : '(No headings detected.)',
+      '',
+      'PREVIOUS RESPONSE EXACT ENDING — continue immediately after this excerpt:',
+      ending,
+      '',
+      'Now continue. Do not include the ending excerpt again.'
+    ].join('\n');
+  }
+
   async function askGemini(messages, apiKey, signal, onStream = null) {
-    const system = messages.find(m => m.role === 'system')?.content || 'You are NEXORA, a helpful AI assistant.';
-    const contents = messages.filter(m => m.role !== 'system').map(m => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: String(m.content || '') }]
-    }));
-    const latestUserText = [...messages].reverse().find(m => m.role === 'user')?.content || '';
+    const system = String(messages.find(m => m.role === 'system')?.content ||
+      'You are NEXORA, a helpful AI assistant.');
+    const latestUserText = String([...messages].reverse().find(m => m.role === 'user')?.content || '');
+    const isCoding = isCodingRequest(latestUserText);
     const streaming = typeof onStream === 'function';
-    const maxOutputTokens = getNexoraOutputTokenBudget('gemini', latestUserText, isCodingRequest(latestUserText));
-    const maxContinuations = getNexoraContinuationLimit('gemini', latestUserText, isCodingRequest(latestUserText));
+    const maxOutputTokens = Math.min(
+      GEMINI_OUTPUT_TOKEN_LIMIT,
+      getNexoraOutputTokenBudget('gemini', latestUserText, isCoding)
+    );
+    const maxContinuations = getNexoraContinuationLimit('gemini', latestUserText, isCoding);
     const endpoint = streaming
-      ? 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse'
-      : 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent';
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL_ID}:streamGenerateContent?alt=sse`
+      : `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL_ID}:generateContent`;
+
+    // Gemini 3.5 Flash-Lite ignores temperature/topP overrides. Use its supported
+    // thinking-level control instead; no paid-tier tools or routes are requested.
     const generationConfig = {
-      temperature: getNexoraGenerationTemperature('gemini', latestUserText, isCodingRequest(latestUserText)),
-      topP: getNexoraTextStyle() === 'creative' ? 0.96 : 0.9,
-      maxOutputTokens
+      maxOutputTokens,
+      thinkingConfig: {
+        thinkingLevel: getGeminiThinkingLevel(latestUserText, isCoding)
+      }
     };
+
+    const baseContents = normalizeGeminiContents(messages);
+    const contents = await prepareGeminiContents(
+      system, baseContents, apiKey, signal, maxOutputTokens
+    );
+
     let answer = '';
     let finishReason = 'STOP';
     let turns = 0;
-    let nextContents = contents.slice();
+    let nextContents = contents;
     let lastError = '';
 
     while (true) {
       if (signal?.aborted) throw new DOMException('Request stopped', 'AbortError');
-      const response = await fetch(endpoint, {
-        method: 'POST', signal,
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey, 'Accept': streaming ? 'text/event-stream' : 'application/json' },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: nextContents, generationConfig })
-      });
+
+      const payload = {
+        systemInstruction: { parts: [{ text: system }] },
+        contents: nextContents,
+        generationConfig
+      };
+      const response = await fetchGeminiResponse(
+        endpoint, apiKey, payload, streaming, signal
+      );
 
       let part;
       if (streaming) {
         part = await readGeminiStream(response, 'Google Gemini', signal, partial => {
-          if (typeof onStream === 'function') onStream(mergeNexoraContinuation(answer, partial));
+          if (typeof onStream === 'function') {
+            onStream(mergeNexoraContinuation(answer, partial));
+          }
         });
       } else {
         const data = await readJsonResponse(response, 'Google Gemini');
         const candidate = data?.candidates?.[0];
-        const text = (candidate?.content?.parts || []).map(item => item.text || '').join('').trim();
-        if (!text) throw new Error(data?.promptFeedback?.blockReason
-          ? `Gemini blocked this prompt (${data.promptFeedback.blockReason}).`
-          : 'Gemini returned an empty response.');
-        part = { answer: text, finishReason: candidate?.finishReason || 'STOP' };
+        const text = (candidate?.content?.parts || [])
+          .filter(item => typeof item?.text === 'string')
+          .map(item => item.text).join('');
+        if (!text.trim()) {
+          if (candidate?.finishReason === 'MAX_TOKENS') {
+            throw new Error('Gemini exhausted its output budget before returning visible text. Try a shorter prompt or a lower response-length setting.');
+          }
+          throw new Error(data?.promptFeedback?.blockReason
+            ? `Gemini blocked this prompt (${data.promptFeedback.blockReason}).`
+            : 'Gemini returned an empty response.');
+        }
+        part = {
+          answer: text.trim(),
+          finishReason: candidate?.finishReason || 'STOP',
+          usageMetadata: data?.usageMetadata || null
+        };
       }
 
       answer = mergeNexoraContinuation(answer, part.answer);
       finishReason = part.finishReason || 'STOP';
+
+      if (part.usageMetadata) {
+        const usage = part.usageMetadata;
+        console.debug('[NEXORA Gemini] Request usage:', {
+          promptTokens: usage.promptTokenCount,
+          outputTokens: usage.candidatesTokenCount,
+          thinkingTokens: usage.thoughtsTokenCount,
+          totalTokens: usage.totalTokenCount
+        });
+      }
+
       if (!needsNexoraContinuation(latestUserText, answer, finishReason)) break;
       if (turns >= maxContinuations) {
-        lastError = `Gemini reached the ${maxOutputTokens.toLocaleString()}-token output budget and the continuation limit.`;
+        lastError = `Gemini reached its ${maxOutputTokens.toLocaleString()}-token per-request output budget and the ${maxContinuations}-continuation limit.`;
         break;
       }
+
       turns++;
       setWorkingForActiveChat(`Gemini reached an output boundary · continuing ${turns}/${maxContinuations}…`);
-      // Preserve the generated assistant turn, then ask for only the missing continuation.
-      nextContents = [
-        ...contents,
-        { role: 'model', parts: [{ text: answer }] },
-        { role: 'user', parts: [{ text: 'Continue the same response from exactly where it ended. Do not restart, repeat, summarise, or change format. Preserve every original constraint and output only genuinely new continuation text.' }] }
-      ];
+
+      // Gemini 3.5 Flash-Lite requires a user-ending request and rejects a final
+      // model turn. Send one compact user continuation prompt, not the full old
+      // chat plus the entire answer on every hop.
+      nextContents = [{
+        role: 'user',
+        parts: [{
+          text: buildGeminiContinuationPrompt(
+            latestUserText, answer, turns, maxContinuations
+          )
+        }]
+      }];
     }
 
     if (!answer.trim()) throw new Error('Google Gemini returned an empty response.');
-    if (lastError) return answer + `\n\n[GENERATION NOTICE: ${lastError} The response may be incomplete.]`;
+    if (lastError) {
+      return answer +
+        `\n\n[GENERATION NOTICE: ${lastError} The response may be incomplete. Check that the requested output is complete.]`;
+    }
     return answer;
   }
 
@@ -8746,19 +9168,24 @@ function getNexoraOutputTokenBudget(provider, promptText, isDedicatedCodingModel
   const fullArtifact = /\b(?:full|complete|entire|whole|single[- ]file|standalone)\b.{0,70}\b(?:html|website|web app|application|project|script|code|document|report)\b|\b(?:html|website|web app|application|project|script|code|document|report)\b.{0,70}\b(?:full|complete|entire|whole|single[- ]file|standalone)\b/i.test(value);
   const longForm = /\b(?:long|detailed|comprehensive|in[- ]depth|thorough|extensive|at least \d+ words|\d{3,5} words)\b/i.test(value);
   let budget;
+
   if (preference === 'short') budget = 1200;
   else if (preference === 'standard') budget = 4096;
-  else if (preference === 'long') budget = 8192;
-  else if (preference === 'max') budget = 16384;
-  else if (isDedicatedCodingModel) budget = 12288;
+  else if (preference === 'long') budget = 32768;
+  else if (preference === 'max') budget = 65536;
+  else if (provider === 'gemini' && fullArtifact) budget = 65536;
+  else if (isDedicatedCodingModel) budget = provider === 'gemini' ? 32768 : 12288;
+  else if (provider === 'gemini' && (longForm || ['research', 'planning', 'comparison'].includes(task) || getNexoraTextStyle() === 'detailed')) budget = 24576;
+  else if (provider === 'gemini' && ['creative', 'brainstorm'].includes(task)) budget = 12288;
+  else if (provider === 'gemini') budget = 8192;
   else if (fullArtifact) budget = 12288;
   else if (longForm || ['creative', 'comparison', 'planning', 'research'].includes(task) || getNexoraTextStyle() === 'detailed') budget = 6144;
   else budget = 4096;
 
-  // Do not request more than the known per-route ceiling for standard routes.
-  // Free services may impose lower dynamic limits and can still refuse a request.
+  // Keep every provider within its documented route ceiling. Gemini 3.5 Flash-Lite
+  // supports up to 65,536 output tokens; Free-tier project quotas still apply.
   if (provider === 'aihorde') return String(readApiKeys().aihorde || '').trim() ? Math.min(budget, 1024) : Math.min(budget, 512);
-  if (provider === 'gemini') return Math.min(16384, budget);
+  if (provider === 'gemini') return Math.min(65536, budget);
   return isDedicatedCodingModel ? Math.min(16384, Math.max(8192, budget)) : Math.min(8192, budget);
 }
 
@@ -8767,6 +9194,12 @@ function getNexoraContinuationLimit(provider, promptText, isDedicatedCodingModel
   const length = getNexoraResponseLength();
   const fullArtifact = /\b(?:full|complete|entire|single[- ]file|standalone)\b.{0,70}\b(?:html|website|web app|project|code|document|report)\b|\b(?:html|website|web app|project|code|document|report)\b.{0,70}\b(?:full|complete|entire|single[- ]file|standalone)\b/i.test(String(promptText || ''));
   if (length === 'short') return 0;
+  if (provider === 'gemini') {
+    if (fullArtifact || length === 'max') return 7;
+    if (length === 'long') return 6;
+    if (isDedicatedCodingModel) return 5;
+    return 3;
+  }
   if (fullArtifact || length === 'max') return 5;
   if (length === 'long' || isDedicatedCodingModel) return 4;
   return 2;
