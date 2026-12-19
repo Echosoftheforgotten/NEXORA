@@ -1301,7 +1301,111 @@
         white-space: nowrap !important;
         flex-shrink: 0 !important;
       }	
-        </style>
+        
+            /* NEXORA accessibility and low-resource performance modes */
+            html.reduce-motion *,
+            html.reduce-motion *::before,
+            html.reduce-motion *::after {
+                animation: none !important;
+                scroll-behavior: auto !important;
+                transition: none !important;
+            }
+
+            html.potato-mode,
+            html.potato-mode body {
+                scroll-behavior: auto !important;
+            }
+
+            html.potato-mode *,
+            html.potato-mode *::before,
+            html.potato-mode *::after {
+                animation: none !important;
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+                box-shadow: none !important;
+                scroll-behavior: auto !important;
+                text-shadow: none !important;
+                transition: none !important;
+                will-change: auto !important;
+            }
+
+            /* Defer painting chat bubbles that are well outside the viewport. */
+            html.potato-mode .message,
+            html.potato-mode .nx-message {
+                content-visibility: auto;
+                contain-intrinsic-size: auto 144px;
+            }
+
+            html.potato-mode .modal-backdrop {
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+            }
+
+            .modal {
+                max-height: min(86vh, 680px);
+                overflow-y: auto;
+                overscroll-behavior: contain;
+            }
+
+            .settings-section-label {
+                margin: 17px 0 2px;
+                color: var(--muted);
+                font-size: 10px;
+                font-weight: 750;
+                letter-spacing: .12em;
+                text-transform: uppercase;
+            }
+
+            .settings-row .setting-info {
+                display: flex;
+                flex: 1;
+                flex-direction: column;
+                gap: 3px;
+                min-width: 0;
+                padding-right: 12px;
+            }
+
+            .settings-row .setting-info strong {
+                font-size: 11px;
+                font-weight: 650;
+            }
+
+            .settings-row .setting-info small {
+                color: var(--muted);
+                font-size: 10px;
+                line-height: 1.4;
+            }
+
+            .settings-row .switch {
+                flex: none;
+            }
+
+            .settings-row .switch:disabled {
+                cursor: not-allowed;
+                opacity: .65;
+            }
+
+            .settings-note {
+                margin: 8px 0 0;
+                color: var(--muted);
+                font-size: 10px;
+                line-height: 1.5;
+            }
+</style>
+<script>
+/* Apply saved performance preferences before the interface paints. */
+(() => {
+    try {
+        const saved = JSON.parse(localStorage.getItem('my_ai_ui_settings_v1') || '{}');
+        if (saved && saved.potatoMode === true) {
+            document.documentElement.classList.add('potato-mode', 'reduce-motion');
+        } else if (saved && saved.reduceMotion === true) {
+            document.documentElement.classList.add('reduce-motion');
+        }
+    } catch (_) {}
+})();
+</script>
+
     <script>
 /* NEXORA V14 — IndexedDB workspace + long-term memory storage.
    Local-only storage. Browser quota/persistence remains browser-managed. */
@@ -1754,8 +1858,37 @@
                 let menuChatId = null;
                 let toastTimer = null;
                 let settings = {
-                    dark: false
+                    dark: false,
+                    reduceMotion: false,
+                    potatoMode: false
                 };
+
+                function applySettings() {
+                    const potatoMode = settings.potatoMode === true;
+                    const reduceMotion = settings.reduceMotion === true || potatoMode;
+                    document.body.classList.toggle('dark', settings.dark === true);
+                    document.documentElement.classList.toggle('potato-mode', potatoMode);
+                    document.documentElement.classList.toggle('reduce-motion', reduceMotion);
+                }
+
+                function persistSettings() {
+                    try {
+                        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+                        return true;
+                    } catch (error) {
+                        console.warn('NEXORA could not save settings:', error);
+                        toast('Settings could not be saved in this browser.');
+                        return false;
+                    }
+                }
+
+                function syncSwitch(id, checked, disabled = false) {
+                    const control = $(id);
+                    if (!control) return;
+                    control.classList.toggle('on', !!checked);
+                    control.setAttribute('aria-checked', String(!!checked));
+                    control.disabled = !!disabled;
+                }
 
                 const icons = {
                     pin: '<svg viewBox="0 0 24 24"><path d="m16 3 5 5-4 1-4 5-1 4-3-3-4 4M8 8l8 8"/></svg>',
@@ -1774,9 +1907,14 @@
                         try { chats = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { chats = []; }
                     }
                     try {
-                        settings = { ...settings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
-                    } catch {}
-                    document.body.classList.toggle('dark', !!settings.dark);
+                        const savedSettings = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+                        if (savedSettings && typeof savedSettings === 'object' && !Array.isArray(savedSettings)) {
+                            settings = { ...settings, ...savedSettings };
+                        }
+                    } catch (error) {
+                        console.warn('NEXORA settings could not be read:', error);
+                    }
+                    applySettings();
                     renderLists();
                     const visibleChats = chats.filter(chat => chat && !chat.archived && chat.id);
                     if (visibleChats.length) {
@@ -2063,15 +2201,62 @@ try {
                     $('archiveResults').innerHTML = archived.length ? archived.map(c => `<div style="display:flex;align-items:center;gap:6px"><button type="button" class="menu-item" style="flex:1" data-result="${escapeHtml(c.id)}">${icons.archive}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(c.title)}</span></button><button type="button" class="icon-btn" data-unarchive="${escapeHtml(c.id)}" title="Restore chat">↩</button></div>`).join('') : '<div class="empty-list">Nothing archived yet.</div>';
                 }
                 function showSettings() {
-                    $('modal').innerHTML = `<h2>Workspace settings</h2><p>Small preferences for your NEXORA interface.</p><div class="settings-row"><span>Dark appearance</span><button type="button" class="switch ${settings.dark ? 'on' : ''}" id="darkSwitch" aria-label="Toggle dark appearance"></button></div><div class="settings-row"><span>Local chat storage</span><span style="color:#9a9b91;font-size:10px">This browser</span></div><div class="modal-actions"><button type="button" data-close>Done</button></div>`;
+                    const reduceMotionActive = settings.reduceMotion === true || settings.potatoMode === true;
+                    $('modal').innerHTML = `<h2>Settings</h2>
+                        <p>Adjust the NEXORA workspace and interface behaviour.</p>
+                        <div class="settings-section-label">Appearance</div>
+                        <div class="settings-row">
+                            <span>Dark appearance</span>
+                            <button type="button" class="switch ${settings.dark ? 'on' : ''}" id="darkSwitch"
+                                role="switch" aria-checked="${!!settings.dark}" aria-label="Dark appearance"></button>
+                        </div>
+                        <div class="settings-section-label">Accessibility</div>
+                        <div class="settings-row">
+                            <div class="setting-info">
+                                <strong>Reduce motion</strong>
+                                <small>Turn off interface animations and transitions.</small>
+                            </div>
+                            <button type="button" class="switch ${reduceMotionActive ? 'on' : ''}" id="reduceMotionSwitch"
+                                role="switch" aria-checked="${reduceMotionActive}" aria-label="Reduce motion"
+                                ${settings.potatoMode ? 'disabled' : ''}></button>
+                        </div>
+                        <div class="settings-row">
+                            <div class="setting-info">
+                                <strong>Potato mode</strong>
+                                <small>Use a lighter interface for low-powered or lagging devices.</small>
+                            </div>
+                            <button type="button" class="switch ${settings.potatoMode ? 'on' : ''}" id="potatoModeSwitch"
+                                role="switch" aria-checked="${!!settings.potatoMode}" aria-label="Potato mode"></button>
+                        </div>
+                        <p class="settings-note">Potato mode also enables Reduce motion, removes costly visual effects, defers off-screen chat painting, and lowers live reply-preview redraw frequency. Your messages and features stay available.</p>
+                        <div class="settings-section-label">Storage</div>
+                        <div class="settings-row"><span>Local chat storage</span><span style="color:#9a9b91;font-size:10px">This browser</span></div>
+                        <div class="modal-actions"><button type="button" data-close>Done</button></div>`;
                     showModal();
+
                     $('darkSwitch').onclick = () => {
                         settings.dark = !settings.dark;
-                        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-                        document.body.classList.toggle('dark', settings.dark);
-                        $('darkSwitch').classList.toggle('on', settings.dark);
-                    }
-                    ;
+                        persistSettings();
+                        applySettings();
+                        syncSwitch('darkSwitch', settings.dark);
+                    };
+
+                    $('reduceMotionSwitch').onclick = () => {
+                        if (settings.potatoMode) return;
+                        settings.reduceMotion = !settings.reduceMotion;
+                        persistSettings();
+                        applySettings();
+                        syncSwitch('reduceMotionSwitch', settings.reduceMotion || settings.potatoMode, settings.potatoMode);
+                    };
+
+                    $('potatoModeSwitch').onclick = () => {
+                        settings.potatoMode = !settings.potatoMode;
+                        persistSettings();
+                        applySettings();
+                        syncSwitch('potatoModeSwitch', settings.potatoMode);
+                        syncSwitch('reduceMotionSwitch', settings.reduceMotion || settings.potatoMode, settings.potatoMode);
+                        toast(settings.potatoMode ? 'Potato mode enabled · lighter interface active' : 'Potato mode disabled');
+                    };
                 }
                 // Sidebar / chat actions
                 $('newChatBtn').onclick = () => createChat();
@@ -5648,17 +5833,25 @@ updateNexoraVoiceToggle();
     const text = String(answer || '');
     if (text.length < 120) return;
     setWorkingForActiveChat('NEXORA Native · composing local response…');
+
+    const potatoMode = document.documentElement.classList.contains('potato-mode');
+    const chunkSize = potatoMode ? 368 : 92;
+    const yieldEvery = potatoMode ? 4 : 1;
+    const chunks = text.match(new RegExp(`[\\s\\S]{1,${chunkSize}}`, 'g')) || [text];
     let visible = '';
-    const chunks = text.match(/[\s\S]{1,92}/g) || [text];
+
     for (let i = 0; i < chunks.length; i++) {
       if (signal?.aborted) throw new DOMException('Request stopped', 'AbortError');
       visible += chunks[i];
-      setStreamPreviewForActiveChat(visible);
-      // Yield every chunk so the interface can paint progressive local output.
-      await new Promise(resolve => requestAnimationFrame(resolve));
+
+      if ((i + 1) % yieldEvery === 0 || i === chunks.length - 1) {
+        setStreamPreviewForActiveChat(visible);
+        // In Potato mode, batch several chunks before yielding to reduce UI work.
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
     }
+
     if (signal?.aborted) throw new DOMException('Request stopped', 'AbortError');
-    // Let the final preview paint once before the completed message replaces it.
     await new Promise(resolve => requestAnimationFrame(resolve));
     setStreamPreviewForActiveChat('');
   }
@@ -14983,16 +15176,35 @@ const settled = await settleResearchTasks(selected, 8, signal);
   }
 
   let streamPreviewFrame = 0;
+  let streamPreviewTimer = 0;
+  let lastStreamPreviewRender = 0;
+
   function setStreamPreviewForActiveChat(text) {
     if (!working) return;
     working.preview = String(text || '').slice(-20000);
-    // Coalesce rapid provider chunks to at most one transcript redraw per frame.
-    // The preview still contains every received character; only DOM rendering is batched.
-    if (streamPreviewFrame) return;
-    streamPreviewFrame = requestAnimationFrame(() => {
+
+    const potatoMode = document.documentElement.classList.contains('potato-mode');
+    const renderPreview = () => {
       streamPreviewFrame = 0;
+      streamPreviewTimer = 0;
+      lastStreamPreviewRender = performance.now();
       if (working) renderConversation();
-    });
+    };
+
+    if (potatoMode) {
+      if (streamPreviewFrame || streamPreviewTimer) return;
+      const elapsed = performance.now() - lastStreamPreviewRender;
+      const delay = Math.max(0, 100 - elapsed);
+      streamPreviewTimer = window.setTimeout(renderPreview, delay);
+      return;
+    }
+
+    if (streamPreviewTimer) {
+      clearTimeout(streamPreviewTimer);
+      streamPreviewTimer = 0;
+    }
+    if (streamPreviewFrame) return;
+    streamPreviewFrame = requestAnimationFrame(renderPreview);
   }
 
   function makeResearchContext(sources) {
