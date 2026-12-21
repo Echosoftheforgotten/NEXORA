@@ -209,3 +209,110 @@ test('Gemini retry quota matching recognises the RPD shorthand', () => {
   const quota = Object.assign(new Error('RPD quota reached'), { status: 429 });
   assert.equal(geminiRetry.isRetryableGeminiError(quota, 0), false);
 });
+
+
+const contextSelectionSource = sliceBetween(
+  html,
+  '  function getNexoraContextTerms(text) {',
+  '  function isNexoraPlanProposal(text) {'
+);
+const contextSelection = new Function(
+  contextSelectionSource + '\nreturn { getNexoraContextTerms, getNexoraContextRelevanceScore, isNexoraContextualFollowUp, selectNexoraConversationHistory };'
+)();
+
+const blockedLookupSource = sliceBetween(
+  html,
+  '  function blockedLookupIntent(text) {',
+  '  function cleanNewsQuery(text) {'
+);
+const blockedLookup = new Function(
+  blockedLookupSource + '\nreturn blockedLookupIntent;'
+)();
+
+const shortPromptGuardSource = sliceBetween(
+  html,
+  'function isMinimalAmbiguousPrompt(text) {',
+  'function getNexoraNetworkFailureMessage('
+);
+const shortPromptGuard = new Function(
+  shortPromptGuardSource + '\nreturn { isMinimalAmbiguousPrompt, isOffTopicSafetyRefusal, correctOffTopicSafetyRefusal };'
+)();
+
+const networkErrorSource = sliceBetween(
+  html,
+  'function getNexoraNetworkFailureMessage(',
+  'async function askProvider('
+);
+const makeFriendlyProviderError = new Function(
+  'location',
+  networkErrorSource + '\nreturn friendlyProviderError;'
+);
+
+test('a one-word fragment such as HE does not inherit unrelated same-chat history', () => {
+  const previous = [
+    { role: 'user', text: 'Explain the history of ancient architecture.' },
+    { role: 'assistant', text: 'Here is a brief overview of ancient architecture.' }
+  ];
+  assert.deepEqual(contextSelection.getNexoraContextTerms('HE'), []);
+  assert.equal(contextSelection.isNexoraContextualFollowUp('HE'), false);
+  assert.deepEqual(
+    contextSelection.selectNexoraConversationHistory(previous, 'HE', { followUp: false }),
+    []
+  );
+  assert.equal(blockedLookup('HE'), false);
+});
+
+test('ambiguous short prompts are eligible for false-refusal correction, not unsafe-action prompts', () => {
+  assert.equal(shortPromptGuard.isMinimalAmbiguousPrompt('HE'), true);
+  assert.equal(shortPromptGuard.isMinimalAmbiguousPrompt('Hi'), true);
+  assert.equal(shortPromptGuard.isMinimalAmbiguousPrompt('How to'), false);
+  assert.equal(shortPromptGuard.isMinimalAmbiguousPrompt('buy controlled substance'), false);
+});
+
+test('an unrelated drug-safety refusal to HE is replaced with a neutral clarification', () => {
+  const refusal = 'I am sorry, but I do not feel comfortable providing advice involving illegal drugs. Please seek an addiction specialist.';
+  assert.equal(shortPromptGuard.isOffTopicSafetyRefusal('HE', refusal), true);
+  assert.equal(
+    shortPromptGuard.correctOffTopicSafetyRefusal('HE', refusal),
+    'I’m not sure what you mean yet. Could you clarify?'
+  );
+});
+
+test('normal answers and refusals to explicit restricted-topic requests are not rewritten', () => {
+  const normal = 'HE can be used as a chemical symbol in the right context.';
+  assert.equal(shortPromptGuard.correctOffTopicSafetyRefusal('HE', normal), normal);
+  const validRefusal = 'I cannot help with obtaining controlled substances.';
+  assert.equal(shortPromptGuard.correctOffTopicSafetyRefusal('how to obtain drugs', validRefusal), validRefusal);
+});
+
+test('system prompt explicitly isolates safety decisions to the current request', () => {
+  assert.match(
+    html,
+    /SAFETY RELEVANCE: Apply safety boundaries to the latest request[\s\S]{0,420}Ask a brief clarification when intent is unclear/
+  );
+  const send = sliceBetween(html, 'async function sendMessage() {', '// Replace the preview-only click handler');
+  assert.match(send, /correctOffTopicSafetyRefusal\(typedText, answer\)/);
+  assert.match(send, /currentProvider\(\) !== NEXORA_NATIVE_MODE/);
+});
+
+test('network errors explain the browser limitation and give origin-specific next steps', () => {
+  const fileFriendly = makeFriendlyProviderError({ protocol: 'file:' });
+  const hostedFriendly = makeFriendlyProviderError({ protocol: 'https:' });
+  const fileMessage = fileFriendly(new TypeError('Failed to fetch'));
+  const hostedMessage = hostedFriendly(new TypeError('Failed to fetch'));
+
+  assert.match(fileMessage, /browser exposed only a network-level fetch error/i);
+  assert.match(fileMessage, /file:\/\//i);
+  assert.match(fileMessage, /http:\/\/localhost/i);
+  assert.match(hostedMessage, /already served over HTTPS/i);
+  assert.match(hostedMessage, /DevTools → Network/i);
+  assert.doesNotMatch(hostedMessage, /switching to localhost is likely/i);
+  assert.doesNotMatch(fileMessage + hostedMessage, /Puter/i);
+});
+
+test('a visible upstream HTTP status is not mislabeled as an unreadable CORS response', () => {
+  const friendly = makeFriendlyProviderError({ protocol: 'https:' });
+  const message = friendly(Object.assign(new Error('HTTP 503 Service Unavailable'), { status: 503 }));
+  assert.match(message, /AI connection failed: HTTP 503/);
+  assert.doesNotMatch(message, /network-level fetch error/i);
+});
