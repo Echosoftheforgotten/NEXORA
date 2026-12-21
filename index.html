@@ -8369,6 +8369,33 @@ function getRequiredQuotedPhrases(text) {
     .filter(Boolean);
 }
 
+const NEXORA_HORDE_MODEL_IDS = Object.freeze([
+  "koboldcpp/mini-magnum-12b-v1.1",
+  "koboldcpp/L3-8B-Stheno-v3.2",
+  "koboldcpp/Llama-3-Lumimaid-8B-v0.1",
+  "koboldcpp/Rocinante-X-12B",
+  "koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic",
+  "koboldcpp/gemma-4-31B-it-heretic",
+  "aphrodite/TheDrummer/Skyfall-31B-v4.2"
+]);
+
+function selectPreferredOnlineHordeModels(modelData) {
+  const onlineCards = new Map(
+    (Array.isArray(modelData?.data) ? modelData.data : [])
+      .filter(model =>
+        model?.id &&
+        Number(model.x_horde?.workers || 0) > 0
+      )
+      .map(model => [String(model.id), model])
+  );
+
+  // The configured list defines priority. The live catalogue only confirms
+  // which of those models currently have online workers.
+  return NEXORA_HORDE_MODEL_IDS
+    .map(id => onlineCards.get(id))
+    .filter(Boolean);
+}
+
 async function askOpenAICompatible(provider, messages, apiKey, signal, modelOverride, onStream = null) {
   const permittedFreeModels = [
     'particle-ai/particle-1:free',
@@ -8416,32 +8443,17 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
         'AI Horde model discovery'
       );
 
-      const onlineModels = (modelData.data || [])
-        .filter(model =>
-          model.id &&
-          !model.id.includes(':') &&
-          Number(model.x_horde?.workers || 0) > 0
-        )
-        .sort((a, b) => {
-          const preferred = id => /instruct|hermes|dolphin|command-r|aya[-_ ]?expanse|chat\b/i.test(String(id || '')) ? 1 : 0;
-          const instructionDifference = preferred(b.id) - preferred(a.id);
-          if (instructionDifference) return instructionDifference;
-          const contextDifference = (Number(b.context_length) || 0) - (Number(a.context_length) || 0);
-          if (contextDifference) return contextDifference;
-          return Number(b.x_horde?.workers || 0) - Number(a.x_horde?.workers || 0);
-        });
+      const preferredOnlineModels = selectPreferredOnlineHordeModels(modelData);
 
-      if (!onlineModels.length) {
+      if (!preferredOnlineModels.length) {
         throw new Error(
-          'AI Horde currently has no online chat workers.'
+          'None of NEXORA’s configured AI Horde models currently have online chat workers. The request was not sent to an unlisted model.'
         );
       }
 
-      askOpenAICompatible.hordeModelCards = onlineModels.slice(0, 25);
-      askOpenAICompatible.hordeModelPool = askOpenAICompatible.hordeModelCards
-        .map(model => model.id);
-
-      modelId = 'koboldcpp/mini-magnum-12b-v1.1';
+      askOpenAICompatible.hordeModelCards = preferredOnlineModels;
+      askOpenAICompatible.hordeModelPool = preferredOnlineModels.map(model => model.id);
+      modelId = askOpenAICompatible.hordeModelPool[0];
 
       askOpenAICompatible.hordeModelId = modelId;
       askOpenAICompatible.hordeModelAt = Date.now();
@@ -8778,7 +8790,10 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
 
     let data;
     const triedModels = new Set([cfg.model]);
-    const retryLimit = provider === 'aihorde' ? 3 : 0;
+    const retryLimit = provider === 'aihorde'
+      ? Math.max(0, (askOpenAICompatible.hordeModelPool || []).length - 1)
+      : 0;
+    let modelRotationCount = 0;
     let minimalPayloadRetried = false;
 
     for (let attempt = 0; ; attempt++) {
@@ -8874,7 +8889,7 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
           error?.shouldRetry !== false &&
           (workerLimitFailure || transientFailure);
 
-        if (!retryable || attempt >= retryLimit || signal.aborted) {
+        if (!retryable || modelRotationCount >= retryLimit || signal.aborted) {
           throw error;
         }
 
@@ -8887,6 +8902,7 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
         cfg.model = nextModel;
         triedModels.add(nextModel);
         askOpenAICompatible.hordeModelId = nextModel;
+        modelRotationCount += 1;
         delete payload.top_p;
         delete payload.frequency_penalty;
         delete payload.presence_penalty;
@@ -8894,7 +8910,7 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
         minimalPayloadRetried = true;
 
         setWorkingForActiveChat(
-          `AI Horde worker/model limit · trying another online model ${attempt + 1}/${retryLimit}…`
+          `AI Horde worker/model limit · trying preferred model ${modelRotationCount + 1}/${retryLimit + 1}…`
         );
 
         await new Promise(resolve =>
@@ -8961,8 +8977,7 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     if (provider === 'aihorde') {
       const tried = new Set([cfg.model]);
       const alternatives = (askOpenAICompatible.hordeModelPool || [])
-        .filter(id => id && !tried.has(id))
-        .slice(0, 3);
+        .filter(id => id && !tried.has(id));
 
       for (let index = 0; index < alternatives.length; index++) {
         if (signal.aborted) throw new DOMException('Request stopped', 'AbortError');
