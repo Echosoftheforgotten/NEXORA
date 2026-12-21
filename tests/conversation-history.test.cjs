@@ -15,12 +15,12 @@ test('same-chat history is included after the first user message', () => {
 });
 
 test('the shared provider message array contains earlier history', () => {
-  assert.match(html, /\.\.\.history/);
+  assert.match(html, /history\.unshift\(\{ role, content \}\);/);
   assert.match(
     html,
-    /const contents = messages\.filter\(m => m\.role !== 'system'\)\.map\(m => \(\{/
+    /const messages = \[\s*\{ role: 'system', content: system \},\s*\.\.\.history,/
   );
-  assert.match(html, /role: m\.role === 'assistant' \? 'model' : 'user'/);
+  assert.match(html, /const role = message\.role === 'assistant' \? 'assistant' : 'user';/);
 });
 
 test('older same-chat summary is injected after the recent-message window', () => {
