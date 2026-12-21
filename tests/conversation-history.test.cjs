@@ -34,3 +34,13 @@ test('Native uses the same relevance selector with a smaller local context budge
   assert.match(html, /maxTurns: 3/);
   assert.match(html, /selectNexoraConversationHistory\(\s*chat\.messages\.slice\(0, -1\),\s*question/);
 });
+
+test('Native places the bounded plan before the bounded latest question', () => {
+  const start = html.indexOf('function buildNativeGenerationPrompt');
+  const end = html.indexOf('function nativeSampleNextToken', start);
+  const nativePrompt = html.slice(start, end);
+  const plan = nativePrompt.indexOf('clipNexoraContextText(activeNativePlanExecutionContext, 180, true)');
+  const latest = nativePrompt.indexOf("`User: ${clipNexoraContextText(String(question || '').trim(), 440, true)}`");
+  assert.ok(plan >= 0, 'Native plan context must be bounded');
+  assert.ok(latest > plan, 'the latest user question must follow the plan context');
+});
