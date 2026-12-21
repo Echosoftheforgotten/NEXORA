@@ -13,6 +13,12 @@ The storage layer uses IndexedDB when available. It keeps conversations and memo
 
 The localStorage snapshot is intentionally smaller than the complete workspace. It is not the only backup.
 
+## Same-chat conversation context
+
+Before a provider request, NEXORA scans a bounded window of the active chat and groups messages into user/assistant exchanges. A local relevance scorer selects topic-matching exchanges and preserves the immediate prior exchange for clear short follow-ups. Unrelated topic switches do not automatically inherit the previous answer. Selected history is returned in chronological order, while the current user request is kept as the final provider turn.
+
+Cloud-provider history targets are capped at an estimated 8,000 tokens for ordinary conversations and 10,000 for coding conversations. These are conservative application estimates, not provider tokenizer guarantees; provider-specific context checks and compaction remain authoritative. NEXORA Native uses the same selector with a much smaller 360-token history target because its local runtime has a constrained byte-token context window. Older chat summaries are included only when relevant or explicitly requested.
+
 ## AI provider routing
 The application supports explicit provider selection and Auto. Current provider identifiers include Auto, AI Horde, OpenRouter, Gemini and NEXORA Native. Provider catalogues, authentication requirements, output limits and quotas are partly controlled by external services.
 
