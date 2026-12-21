@@ -1889,21 +1889,79 @@
                     const pin = c.pinned ? '<span class="pin-mini">' + icons.pin + '</span>' : '';
                     return `<div class="chat-item ${c.id === activeId ? 'active' : ''}" data-chat="${escapeHtml(c.id)}" title="${escapeHtml(c.title)}"><span class="chat-name">${escapeHtml(c.title)}</span>${pin}<button type="button" class="item-more" data-more="${escapeHtml(c.id)}" aria-label="Chat options">${icons.more}</button></div>`;
                 }
+                let legacyRenderScrollFrame = 0;
                 function renderActive() {
                     const c = current();
-                    const messages = c && Array.isArray(c.messages) ? c.messages.filter(message => message && typeof message === 'object') : [];
+                    const messages = c && Array.isArray(c.messages)
+                      ? c.messages.filter(message => message && typeof message === 'object')
+                      : [];
+                    const conversationNode = $('conversation');
+                    const mainScroll = $('mainScroll');
+
                     $('welcome').hidden = messages.length > 0;
-                    $('conversation').hidden = messages.length === 0;
+                    conversationNode.hidden = messages.length === 0;
                     $('breadcrumb').innerHTML = c ? `<strong>${escapeHtml(c.title)}</strong>` : '<strong>New chat</strong>';
                     $('pinCurrentBtn').innerHTML = icons.pin + `<span class="action-word">${c && c.pinned ? 'Pinned' : 'Pin'}</span>`;
                     $('pinCurrentBtn').style.opacity = c?.pinned ? '1' : '.82';
                     $('promptInput').placeholder = messages.length ? 'Continue the conversation…' : 'Message NEXORA…';
+
+                    // Build detached nodes and commit the transcript once. This
+                    // avoids parsing a large HTML string during chat navigation.
+                    const fragment = document.createDocumentFragment();
+                    for (const message of messages) {
+                        const isUser = message.role === 'user';
+                        const wrapper = document.createElement('div');
+                        wrapper.className = isUser ? 'message user' : 'message assistant';
+
+                        const avatar = document.createElement('div');
+                        avatar.className = 'message-avatar';
+
+                        if (isUser) {
+                            const body = document.createElement('div');
+                            body.className = 'message-body';
+                            body.textContent = String(message.text || '');
+                            avatar.textContent = 'M';
+                            wrapper.append(body, avatar);
+                        } else {
+                            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                            svg.setAttribute('viewBox', '0 0 24 24');
+                            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                            path.setAttribute('d', 'M12 3.5c1.5 4.4 3.2 6.1 7.5 8.5-4.3 2.1-6 3.8-7.5 8.5-1.6-4.7-3.3-6.4-7.5-8.5 4.2-2.4 5.9-4.1 7.5-8.5Z');
+                            svg.appendChild(path);
+                            avatar.appendChild(svg);
+
+                            const body = document.createElement('div');
+                            body.className = 'message-body';
+                            const label = document.createElement('div');
+                            label.className = 'message-label';
+                            label.textContent = 'NEXORA';
+                            const answer = document.createElement('div');
+                            answer.className = 'assistant-text';
+                            answer.style.whiteSpace = 'pre-wrap';
+                            answer.style.overflowWrap = 'anywhere';
+                            answer.textContent = String(message.text || '');
+                            body.append(label, answer);
+                            wrapper.append(avatar, body);
+                        }
+
+                        fragment.appendChild(wrapper);
+                    }
+                    conversationNode.replaceChildren(fragment);
+
                     if (messages.length) {
-                        $('conversation').innerHTML = messages.map(m => m.role === 'user' ? `<div class="message user"><div class="message-body">${escapeHtml(m.text || '')}</div><div class="message-avatar">M</div></div>` : `<div class="message assistant"><div class="message-avatar"><svg viewBox="0 0 24 24"><path d="M12 3.5c1.5 4.4 3.2 6.1 7.5 8.5-4.3 2.1-6 3.8-7.5 8.5-1.6-4.7-3.3-6.4-7.5-8.5 4.2-2.4 5.9-4.1 7.5-8.5Z"/></svg></div><div class="message-body"><div class="message-label">NEXORA</div><div class="assistant-text" style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(m.text || '')}</div></div></div>`).join('');
-                        requestAnimationFrame( () => $('mainScroll').scrollTop = $('mainScroll').scrollHeight);
+                        if (!legacyRenderScrollFrame) {
+                            legacyRenderScrollFrame = requestAnimationFrame(() => {
+                                legacyRenderScrollFrame = 0;
+                                const scroller = $('mainScroll');
+                                if (scroller) scroller.scrollTop = scroller.scrollHeight;
+                            });
+                        }
                     } else {
-                        $('conversation').innerHTML = '';
-                        $('mainScroll').scrollTop = 0;
+                        if (legacyRenderScrollFrame) {
+                            cancelAnimationFrame(legacyRenderScrollFrame);
+                            legacyRenderScrollFrame = 0;
+                        }
+                        if (mainScroll) mainScroll.scrollTop = 0;
                     }
                 }
                 function sendMessage() {
@@ -7093,9 +7151,14 @@ function saveChat(chats, chat) {
     elapsedTimer = null;
   }
 
+  let conversationScrollFrame = 0;
   function renderConversation() {
     const { chat } = activeChat();
-    const messages = chat && Array.isArray(chat.messages) ? chat.messages.filter(message => message && typeof message === 'object') : [];
+    const messageEntries = chat && Array.isArray(chat.messages)
+      ? chat.messages.map((message, index) => ({ message, index }))
+        .filter(entry => entry.message && typeof entry.message === 'object')
+      : [];
+    const messages = messageEntries.map(entry => entry.message);
     const hasMessages = messages.length > 0;
     welcome.hidden = hasMessages;
     conversation.hidden = !hasMessages;
@@ -7107,9 +7170,9 @@ function saveChat(chats, chat) {
       crumb.replaceChildren(strong);
     }
 
-    conversation.replaceChildren();
-    for (const [renderIndex, message] of messages.entries()) {
-      const messageIndex = chat && Array.isArray(chat.messages) ? chat.messages.indexOf(message) : renderIndex;
+    const renderFragment = document.createDocumentFragment();
+    for (const [renderIndex, entry] of messageEntries.entries()) {
+      const { message, index: messageIndex } = entry;
       const wrapper = document.createElement('div');
       wrapper.className = `message ${message.role === 'user' ? 'user' : 'assistant'}`;
       wrapper.dataset.messageIndex = String(messageIndex);
@@ -7160,17 +7223,18 @@ function saveChat(chats, chat) {
         }
         const actions = document.createElement('div');
         actions.className = 'nx-message-actions';
-        const canRegenerate = messageIndex === messages.length - 1 && messages[messageIndex - 1]?.role === 'user';
+        const canRegenerate = renderIndex === messages.length - 1 && messages[renderIndex - 1]?.role === 'user';
         actions.innerHTML = `<button type="button" class="nx-message-action" data-nx-message-action="copy" data-nx-message-index="${messageIndex}">Copy</button>${canRegenerate ? `<button type="button" class="nx-message-action" data-nx-message-action="regenerate" data-nx-message-index="${messageIndex}">Regenerate</button><button type="button" class="nx-message-action" data-nx-message-action="continue" data-nx-message-index="${messageIndex}">Continue</button><button type="button" class="nx-message-action" data-nx-message-action="improve" data-nx-message-index="${messageIndex}">Improve</button>` : ''}`;
         body.appendChild(actions);
         wrapper.append(avatar, body);
       }
-      conversation.appendChild(wrapper);
+      renderFragment.appendChild(wrapper);
     }
 
     if (working && chat && working.chatId === chat.id) {
       const wrapper = document.createElement('div');
       wrapper.className = 'message assistant';
+      wrapper.dataset.nxWorking = 'true';
       const avatar = document.createElement('div');
       avatar.className = 'message-avatar';
       avatar.textContent = '✦';
@@ -7200,13 +7264,17 @@ function saveChat(chats, chat) {
         body.appendChild(preview);
       }
       wrapper.append(avatar, body);
-      conversation.appendChild(wrapper);
+      renderFragment.appendChild(wrapper);
     }
 
-    requestAnimationFrame(() => {
-      const scroller = $('mainScroll');
-      if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    });
+    conversation.replaceChildren(renderFragment);
+    if (!conversationScrollFrame) {
+      conversationScrollFrame = requestAnimationFrame(() => {
+        conversationScrollFrame = 0;
+        const scroller = $('mainScroll');
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      });
+    }
   }
 
   async function copyNexoraText(value) {
@@ -8836,26 +8904,59 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       askOpenAICompatible.hordeModelTask !== taskMode ||
       Date.now() - (askOpenAICompatible.hordeModelAt || 0) > 60000
     ) {
-      const modelResponse = await fetch(
-        'https://oai.aihorde.net/v1/models',
-        {
-          method: 'GET',
-          signal,
-          headers: { 'Accept': 'application/json' }
-        }
-      );
+      const discoveryCooldownMs = getNexoraProviderCooldownMs('aihorde');
+      const manualHordeSelection = currentProvider() === 'aihorde';
+      if (discoveryCooldownMs > 0 && !manualHordeSelection) {
+        const cooldownError = new Error(
+          `AI Horde model discovery is cooling down after a temporary network/service failure. Retry in about ${Math.ceil(discoveryCooldownMs / 1000)} seconds.`
+        );
+        cooldownError.status = 503;
+        cooldownError.code = 'HordeModelDiscoveryCooldown';
+        cooldownError.shouldRetry = false;
+        throw cooldownError;
+      }
 
-      const modelData = await readJsonResponse(
-        modelResponse,
-        'AI Horde model discovery'
-      );
+      let modelData;
+      try {
+        const modelResponse = await fetch(
+          'https://oai.aihorde.net/v1/models',
+          {
+            method: 'GET',
+            signal,
+            headers: { 'Accept': 'application/json' }
+          }
+        );
+
+        modelData = await readJsonResponse(
+          modelResponse,
+          'AI Horde model discovery'
+        );
+        clearNexoraProviderFailure('aihorde');
+      } catch (error) {
+        if (!signal?.aborted && error?.name !== 'AbortError') {
+          const cooldownMs = recordNexoraProviderFailure('aihorde', error);
+          if (cooldownMs > 0) {
+            const originalMessage = String(error?.message || error || 'Unknown discovery error');
+            try {
+              error.message =
+                `AI Horde model discovery is temporarily unreachable. NEXORA paused repeated catalogue requests for ${Math.ceil(cooldownMs / 1000)} seconds. The browser may report an upstream error as a CORS/network failure when the response has no browser-readable CORS headers. ${originalMessage}`;
+              error.code = error.code || 'HordeModelDiscoveryUnavailable';
+              error.nexoraCooldownRecorded = true;
+            } catch (_) {}
+          }
+        }
+        throw error;
+      }
 
       const preferredOnlineModels = selectPreferredOnlineHordeModels(modelData, selectionMode, latestHordeTask);
 
       if (!preferredOnlineModels.length) {
-        throw new Error(selectionMode === 'original'
+        const noWorkersError = new Error(selectionMode === 'original'
           ? 'None of the original five AI Horde models currently have online chat workers. Switch to Best models in Settings → Advanced Controls or try again later.'
           : 'No suitable online AI Horde chat models were available. Switch to Original in Settings → Advanced Controls or try again later.');
+        noWorkersError.status = 503;
+        noWorkersError.code = 'NoEligibleWorker';
+        throw noWorkersError;
       }
 
       askOpenAICompatible.hordeModelCards = preferredOnlineModels;
@@ -9730,7 +9831,8 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     if (/PromptExceedsContext|no_worker_supports_limit|context length/i.test(raw)) return `The AI Horde model's context window was exceeded: ${raw.slice(0, 220)}. NEXORA now trims old conversation context and calculates the output budget dynamically.`;
     if (/429|rate.?limit|too many requests|resource_exhausted|quota/.test(lower)) return `A provider's free quota or rate limit was reached: ${raw.slice(0, 220)}. Automatic mode will try another configured provider; otherwise wait for the limit to reset.`;
     if (/401|403|api.?key|unauthorized|permission/.test(lower)) return `A provider rejected its API key or permissions: ${raw.slice(0, 220)}. Check the key in AI setup.`;
-    if (/failed to fetch|networkerror|load failed|network request failed|cors/.test(lower)) return 'The browser could not read the AI provider response. This may be a network or CORS restriction. Puter was removed, but some providers still reject file:// pages; open the HTML from http://localhost if this continues.';
+    if (/all configured free ai providers are temporarily unavailable/i.test(lower)) return raw;
+    if (/failed to fetch|networkerror|load failed|network request failed|cors/.test(lower)) return 'The browser could not read the AI provider response. This may be a browser CORS restriction or an upstream outage (for example, a 503 response without browser-readable CORS headers). When opening the app from file://, try serving it from http://localhost; that can resolve file-origin restrictions, but it cannot fix a provider outage. Auto mode temporarily pauses repeated calls to a provider after transient failures.';
     return `AI connection failed: ${raw.slice(0, 300)}`;
   }
 
@@ -10082,6 +10184,75 @@ function getNexoraGenerationTemperature(provider, promptText, isDedicatedCodingM
   return provider === 'aihorde' ? 0.54 : 0.64;
 }
 
+const NEXORA_PROVIDER_FAILURE_COOLDOWN_MS = Object.freeze({
+  aihorde: 20000,
+  openrouter: 15000,
+  gemini: 20000
+});
+const nexoraProviderFailureState = Object.create(null);
+
+function getNexoraProviderCooldownMs(provider, now = Date.now()) {
+  const entry = nexoraProviderFailureState[provider];
+  if (!entry) return 0;
+  const remaining = Number(entry.until) - Number(now);
+  if (!Number.isFinite(remaining) || remaining <= 0) {
+    delete nexoraProviderFailureState[provider];
+    return 0;
+  }
+  return remaining;
+}
+
+function recordNexoraProviderFailure(provider, error, now = Date.now()) {
+  const fallbackMs = NEXORA_PROVIDER_FAILURE_COOLDOWN_MS[provider];
+  if (!fallbackMs || error?.name === 'AbortError') return 0;
+  if (error?.nexoraCooldownRecorded || error?.code === 'HordeModelDiscoveryCooldown') {
+    return getNexoraProviderCooldownMs(provider, now);
+  }
+
+  const status = Number(error?.status) || 0;
+  const details = `${String(error?.message || error || '')} ${String(error?.code || '')}`;
+  const lower = details.toLowerCase();
+  const dailyGeminiQuota = provider === 'gemini' &&
+    /(?:daily|per.?day|requests?_per_day|requests per day|\brpd\b|generate_content_free_tier_requests|daily quota)/i.test(details);
+  const transientStatus = [408, 425, 429, 500, 502, 503, 504].includes(status);
+  const transientNetworkFailure = !status &&
+    /failed to fetch|networkerror|network request failed|load failed|cors|temporarily unavailable/i.test(lower);
+
+  if (!dailyGeminiQuota && !transientStatus && !transientNetworkFailure) return 0;
+
+  const retryAfterMs = Number(error?.retryAfterMs);
+  const defaultMs = dailyGeminiQuota
+    ? 30 * 60 * 1000
+    : status === 429
+      ? 30000
+      : status >= 500
+        ? fallbackMs
+        : 15000;
+  const duration = dailyGeminiQuota
+    ? 30 * 60 * 1000
+    : Number.isFinite(retryAfterMs) && retryAfterMs > 0
+      ? Math.min(120000, Math.max(5000, retryAfterMs))
+      : defaultMs;
+
+  nexoraProviderFailureState[provider] = {
+    until: Number(now) + duration,
+    reason: details.slice(0, 180)
+  };
+  return duration;
+}
+
+function clearNexoraProviderFailure(provider) {
+  delete nexoraProviderFailureState[provider];
+}
+
+function filterNexoraProviderRoutes(routes, selectedProvider, now = Date.now()) {
+  const candidates = Array.isArray(routes) ? routes : [];
+  if (selectedProvider !== 'auto') return candidates.slice();
+  return candidates.filter(route =>
+    getNexoraProviderCooldownMs(route?.provider, now) <= 0
+  );
+}
+
 async function askAI(messages, parentSignal, onStream = null) {
   const selectedAtStart = currentProvider();
   const timed = requestSignal(
@@ -10384,9 +10555,28 @@ const routedMessages = messages.map((message, index) => {
       return answer;
     }
 
+    const routesToTry = filterNexoraProviderRoutes(routes, selected);
+    if (selected === 'auto' && routes.length && !routesToTry.length) {
+      const retryInSeconds = Math.max(
+        1,
+        Math.ceil(Math.min(...routes.map(route =>
+          getNexoraProviderCooldownMs(route.provider)
+        )) / 1000)
+      );
+      throw new Error(
+        `All configured free AI providers are temporarily unavailable after recent network/service errors. NEXORA paused repeated requests; try again in about ${retryInSeconds} seconds, or select a different available provider to continue now.`
+      );
+    }
+    if (selected === 'auto' && routesToTry.length < routes.length) {
+      console.info(
+        '[NEXORA Router] Skipping providers in temporary cooldown:',
+        routes.filter(route => !routesToTry.includes(route)).map(route => route.provider)
+      );
+    }
+
     const failures = [];
 
-    for (const route of routes) {
+    for (const route of routesToTry) {
       if (timed.signal.aborted) {
         throw new DOMException('Request stopped', 'AbortError');
       }
@@ -10414,6 +10604,7 @@ const routedMessages = messages.map((message, index) => {
           throw new Error(`${route.label} returned a repetitive response; NEXORA is trying the next configured provider.`);
         }
 
+        clearNexoraProviderFailure(route.provider);
         if (modelLabel) {
           modelLabel.textContent = `NEXORA · ${route.label}`;
         }
@@ -10426,6 +10617,12 @@ const routedMessages = messages.map((message, index) => {
         }
 
         setStreamPreviewForActiveChat('');
+        const cooldownMs = recordNexoraProviderFailure(route.provider, error);
+        if (cooldownMs > 0) {
+          console.info(
+            `[NEXORA Router] ${route.provider} temporarily paused for ${Math.ceil(cooldownMs / 1000)}s after a transient failure.`
+          );
+        }
         failures.push(
           `${route.label}: ${String(error?.message || error).slice(0, 190)}`
         );
@@ -15523,12 +15720,42 @@ const settled = await settleResearchTasks(selected, 8, signal);
   function setStreamPreviewForActiveChat(text) {
     if (!working) return;
     working.preview = String(text || '').slice(-20000);
-    // Coalesce rapid provider chunks to at most one transcript redraw per frame.
-    // The preview still contains every received character; only DOM rendering is batched.
     if (streamPreviewFrame) return;
+
     streamPreviewFrame = requestAnimationFrame(() => {
       streamPreviewFrame = 0;
-      if (working) renderConversation();
+      if (!working) return;
+
+      const { chat } = activeChat();
+      if (!chat || chat.id !== working.chatId) return;
+
+      const scroller = $('mainScroll');
+      const followStream = Boolean(
+        scroller &&
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 96
+      );
+
+      let workingNode = conversation.querySelector('[data-nx-working="true"]');
+      if (!workingNode) {
+        renderConversation();
+        workingNode = conversation.querySelector('[data-nx-working="true"]');
+      }
+      const body = workingNode?.querySelector('.message-body');
+      if (!body) return;
+
+      let preview = body.querySelector('.nx-stream-preview');
+      if (working.preview) {
+        if (!preview) {
+          preview = document.createElement('div');
+          preview.className = 'nx-stream-preview';
+          body.appendChild(preview);
+        }
+        preview.textContent = working.preview;
+      } else if (preview) {
+        preview.remove();
+      }
+
+      if (followStream && scroller) scroller.scrollTop = scroller.scrollHeight;
     });
   }
 
