@@ -10151,7 +10151,7 @@ function recordNexoraProviderFailure(provider, error, now = Date.now()) {
   const details = `${String(error?.message || error || '')} ${String(error?.code || '')}`;
   const lower = details.toLowerCase();
   const dailyGeminiQuota = provider === 'gemini' &&
-    /(?:daily|per.?day|requests?_per_day|requests per day|\\brpd\\b|generate_content_free_tier_requests|daily quota)/i.test(details);
+    /(?:daily|per.?day|requests?_per_day|requests per day|\brpd\b|generate_content_free_tier_requests|daily quota)/i.test(details);
   const transientStatus = [408, 425, 429, 500, 502, 503, 504].includes(status);
   const transientNetworkFailure = !status &&
     /failed to fetch|networkerror|network request failed|load failed|cors|temporarily unavailable/i.test(lower);
@@ -10502,7 +10502,7 @@ const routedMessages = messages.map((message, index) => {
         )) / 1000)
       );
       throw new Error(
-        `All configured free AI providers are temporarily unavailable after recent network/service errors. NEXORA paused repeated requests; try again in about ${retryInSeconds} seconds, or select a provider to attempt it manually.`
+        `All configured free AI providers are temporarily unavailable after recent network/service errors. NEXORA paused repeated requests; try again in about ${retryInSeconds} seconds, or select a different available provider to continue now.`
       );
     }
     if (selected === 'auto' && routesToTry.length < routes.length) {
