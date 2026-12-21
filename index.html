@@ -2312,6 +2312,8 @@ try {
   let localModelStatus = 'Loading the NEXORA Native model…';
   let activeNativeResearchSources = [];
   let activeNativeQuestion = '';
+  let activeNativePlanExecutionContext = '';
+  let activeNativePlanSource = '';
   let nativeCoherenceFailures = 0;
   const NEXORA_NATIVE_MODE = 'nexora_native';
 
@@ -4975,6 +4977,7 @@ updateNexoraVoiceToggle();
       'Answer the latest user request directly. Follow its requested format, tone, limits and constraints. Use natural, grammatical, original language. Do not invent facts or repeat the same point.',
       styleInstruction,
       `User: ${String(question || '').trim()}`,
+      activeNativePlanExecutionContext ? `PLAN EXECUTION HANDOFF — do the approved work now; do not repeat the prior plan:\n${activeNativePlanExecutionContext}` : '',
       'NEXORA:'
     ].filter(Boolean).join('\n\n');
   }
@@ -5711,6 +5714,7 @@ updateNexoraVoiceToggle();
     if (signal?.aborted) throw new DOMException('Request stopped', 'AbortError');
 
     const question = String(activeNativeQuestion || [...sourceMessages].reverse().find(item => item.role === 'user')?.content || '').trim();
+    const nativeTaskQuestion = activeNativePlanExecutionContext ? `${question}\n\n${activeNativePlanExecutionContext}` : question;
     const finishLocal = async (answer, status, alreadyStreamed = false) => {
       if (alreadyStreamed) setStreamPreviewForActiveChat('');
       else await streamNativeAnswer(answer, signal);
@@ -5719,7 +5723,7 @@ updateNexoraVoiceToggle();
       return answer;
     };
 
-    if (typeof blockedLookupIntent === 'function' && blockedLookupIntent(question)) {
+    if (typeof blockedLookupIntent === 'function' && blockedLookupIntent(nativeTaskQuestion)) {
       return finishLocal(
         'I can’t help with instructions for that request. I can still offer general, non-actionable safety information.',
         'Ready · local safety response · no external provider used.'
@@ -5727,21 +5731,23 @@ updateNexoraVoiceToggle();
     }
 
     // Handle small talk without unnecessary model prefill or research.
-    if (nativeIsConversationalIntent(question)) {
+    if (!activeNativePlanExecutionContext && nativeIsConversationalIntent(question)) {
       const quickReply = nativeConversationalFallback(question, sourceMessages);
       console.info('[NEXORA Native] Local conversational route selected.');
       return finishLocal(quickReply, 'Ready · local conversational response · no external provider used.');
     }
 
     // Deterministic, trusted local tools take priority over autoregressive sampling.
-    const calculation = calculateNativeMath(question);
+    const calculation = activeNativePlanExecutionContext ? null : calculateNativeMath(question);
     if (calculation) {
       console.info('[NEXORA Native] Local calculator route selected before neural generation.');
       return finishLocal(calculation, 'Ready · local calculator result · no neural generation required.');
     }
 
-    const resolved = nativeResolveFollowUp(question, sourceMessages);
-    const evidence = buildNativeEvidenceAnswer(resolved.searchText, activeNativeResearchSources);
+    const resolved = activeNativePlanExecutionContext
+      ? { current: question, searchText: nativeTaskQuestion, isFollowUp: true, previousUser: '', previousAssistant: activeNativePlanSource }
+      : nativeResolveFollowUp(question, sourceMessages);
+    const evidence = activeNativePlanExecutionContext ? null : buildNativeEvidenceAnswer(resolved.searchText, activeNativeResearchSources);
     if (evidence && evidence.confidence >= 0.28) {
       console.info('[NEXORA Native] Evidence-backed answer selected before neural generation.');
       return finishLocal(
@@ -5750,7 +5756,7 @@ updateNexoraVoiceToggle();
       );
     }
 
-    const learned = findNativeExampleAnswer(resolved.searchText, model.examples);
+    const learned = activeNativePlanExecutionContext ? null : findNativeExampleAnswer(resolved.searchText, model.examples);
     if (learned) {
       console.info('[NEXORA Native] Local retrieval match selected before neural generation:', learned.question);
       return finishLocal(
@@ -5763,11 +5769,11 @@ updateNexoraVoiceToggle();
     // reasoning. Do not turn its low-coherence fallback into a fabricated
     // answer; use explicitly enabled live assistance or explain the limit.
     const nativeRequestedPartCount = (
-      question.match(/^\s*(?:\\?\d{1,2}[.)]|[A-J][.)])\s+/gim) || []
+      nativeTaskQuestion.match(/^\s*(?:\\?\d{1,2}[.)]|[A-J][.)])\s+/gim) || []
     ).length;
     const nativeNeedsLongFormReasoning =
       nativeRequestedPartCount >= 4 ||
-      (question.length > 3200 && /\b(?:analy[sz]e|compare|predict|evaluate|philosophical|ethical|legal|governance|consequences|section by section|all the questions)\b/i.test(question));
+      (nativeTaskQuestion.length > 3200 && /\b(?:analy[sz]e|compare|predict|evaluate|philosophical|ethical|legal|governance|consequences|section by section|all the questions|implementation|refactor|audit|architecture)\b/i.test(nativeTaskQuestion));
 
     if (nativeNeedsLongFormReasoning) {
       if (readNativeLiveAssist() !== 'off') {
@@ -5792,13 +5798,19 @@ updateNexoraVoiceToggle();
     // Only genuinely uncovered, suitably short prompts use the bundled RNN.
     const generated = await generateNativeText(
       model,
-      resolved.searchText,
+      question,
       signal,
       activeNativeResearchSources,
       partialText => setStreamPreviewForActiveChat(partialText)
     );
     if (signal?.aborted) throw new DOMException('Request stopped', 'AbortError');
     if (generated.readable && generated.text) {
+      if (activeNativePlanExecutionContext && isNexoraPlanEchoResponse(generated.text, activeNativePlanSource)) {
+        return finishLocal(
+          'NEXORA Native recognized the approval but repeated the earlier plan instead of carrying it out. No work was marked complete. Select Auto or enable an external live-assist route to execute this plan.',
+          'Ready · repeated plan blocked · no completion claimed.'
+        );
+      }
       const answer = `${generated.text}\n\n[ NEXORA Native · autoregressive byte-token generation · ${generated.generatedTokens} tokens ]`;
       console.info('[NEXORA Native] Coherence gate accepted a locally generated answer.');
       return finishLocal(
@@ -5843,7 +5855,9 @@ updateNexoraVoiceToggle();
       return finishLocal(report, 'Ready · research did not return enough evidence.');
     }
 
-    const localFallback = nativeConversationalFallback(question, sourceMessages);
+    const localFallback = activeNativePlanExecutionContext
+      ? 'NEXORA Native could not reliably execute the approved plan with its current local model. No work was marked complete. Select Auto or enable an external live-assist route, then send “start” again.'
+      : nativeConversationalFallback(question, sourceMessages);
     console.info('[NEXORA Native] Local clarification fallback selected; no external response was used.');
     return finishLocal(localFallback, 'Ready · local fallback · model could not produce a reliable answer.');
   }
@@ -6028,6 +6042,65 @@ function configuredProviders() {
 
   // Detect obvious generation loops, including a complete paragraph/answer
   // repeated later in the same output (not just adjacent repeated words).
+
+  function isNexoraPlanProposal(text) {
+    const value = String(text || '').trim();
+    if (value.length < 45) return false;
+    const hasPlanHeading = /(?:^|\n)\s*(?:#{1,4}\s*)?(?:proposed\s+)?(?:plan|approach|roadmap|next steps|implementation steps|what i(?:'ll| will) do)\s*:?\s*(?:\n|$)/im.test(value);
+    const listItems = (value.match(/^\s*(?:\d{1,2}[.)]|[-*•])\s+\S/gm) || []).length;
+    const hasPlanLanguage = /\b(?:plan|approach|roadmap|steps?|first|next|then|finally|after that)\b/i.test(value);
+    const hasFutureWork = /\b(?:i(?:'ll| will| can)|we(?:'ll| will))\b.{0,90}\b(?:start|begin|build|fix|implement|update|create|check|review|test|inspect|write|work|do|deliver)\b/i.test(value);
+    return hasPlanHeading || (listItems >= 2 && (hasPlanLanguage || hasFutureWork)) || (hasPlanLanguage && hasFutureWork);
+  }
+
+  function isNexoraPlanExecutionFollowUp(currentText, previousAssistantText) {
+    const value = String(currentText || '').trim();
+    if (!value || value.length > 150 || !isNexoraPlanProposal(previousAssistantText)) return false;
+    return /^(?:(?:okay|ok|yes|yeah|yep|sure|please|now|great|perfect|alright|then|sounds good|go ahead(?:\s+and)?)[,\s]+)*(?:and\s+)?(?:start(?:\s+(?:doing|working(?:\s+on)?|building|implementing)(?:\s+(?:the\s+)?(?:work|task|project|thing|plan))?|\s+the\s+(?:work|task|plan|project|thing|implementation|first\s+step)|\s+(?:it|that|this))?|begin(?:\s+(?:working|building|implementing|the\s+(?:work|task|plan|project|thing)|it|that|now))?|proceed(?:\s+(?:with\s+)?(?:it|that|the\s+(?:plan|task|work)))?|execute(?:\s+(?:it|that|the\s+(?:plan|task|work)))?|implement(?:\s+(?:it|that|the\s+(?:plan|task|work)))?|continue(?:\s+(?:it|that|the\s+work))?|carry\s+it\s+out|work\s+on\s+(?:it|that|the\s+(?:plan|task|work))|do\s+(?:it|that|this|the\s+(?:work|task|plan))|make\s+it\s+happen|put\s+(?:the\s+plan|it|that)\s+into\s+action)(?:\s+(?:now|please))?[.!]*$/i.test(value);
+  }
+
+  function buildNexoraPlanExecutionContext(currentText, previousAssistantText) {
+    if (!isNexoraPlanExecutionFollowUp(currentText, previousAssistantText)) return '';
+    const plan = String(previousAssistantText || '').trim();
+    const boundedPlan = plan.length <= 10000
+      ? plan
+      : plan.slice(0, 6500) + '\n\n[Middle of the earlier plan omitted for context size.]\n\n' + plan.slice(-3000);
+    return [
+      '[NEXORA PLAN EXECUTION HANDOFF]',
+      'The latest user message explicitly approves the plan in the immediately preceding assistant response.',
+      'Execute the approved work now. Treat the previous plan as a work outline, not as the answer to repeat.',
+      'Do not restate, paraphrase, summarize or reformat the plan. Do not ask for approval again.',
+      'Start at the first unfinished concrete step and produce real implementation, results or usable output in this response.',
+      'Use the existing goal and requirements from the conversation. Keep safety, privacy and accuracy requirements in force.',
+      'If a requested action cannot actually be performed with available capabilities, complete the parts that can be done and identify the exact blocker. Never claim an action, test or deployment happened unless it really did.',
+      'APPROVED PLAN FROM THE PREVIOUS ASSISTANT MESSAGE:',
+      boundedPlan,
+      'CURRENT USER APPROVAL:',
+      String(currentText || '').trim()
+    ].join('\n');
+  }
+
+  function isNexoraPlanEchoResponse(answerText, previousPlanText) {
+    const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const answer = normalize(answerText);
+    const plan = normalize(previousPlanText);
+    if (answer.length < 120 || plan.length < 120) return false;
+    if (plan.includes(answer) || answer.includes(plan)) return true;
+
+    const words = value => value.split(/\s+/).filter(Boolean);
+    const answerWords = words(answer);
+    const planWords = words(plan);
+    if (answerWords.length < 28 || planWords.length < 28) return false;
+    const planSet = new Set(planWords);
+    const answerSet = new Set(answerWords);
+    let shared = 0;
+    for (const word of answerSet) if (planSet.has(word)) shared++;
+    const answerCoverage = shared / answerSet.size;
+    const planCoverage = shared / planSet.size;
+    const lengthRatio = answerWords.length / planWords.length;
+    return answerCoverage >= 0.9 && planCoverage >= 0.7 && lengthRatio >= 0.45 && lengthRatio <= 1.65;
+  }
+
   function isDegenerateRepetition(value, userPrompt = '') {
     if (isExplicitRepetitionRequest(userPrompt)) return false;
 
@@ -9510,8 +9583,9 @@ function nativeCodingDelegationReason(latestUserText, messages) {
   // Require a concrete editing/debugging verb plus a referent. "Make it
   // simple", "explain it", "what?" and similar conversational turns are not
   // coding delegation requests.
-  const action = /\b(?:fix|debug|patch|edit|modify|change|update|refactor|rewrite|implement|repair|optimize|review|test|continue)\b/i.test(current);
-  const target = /\b(?:it|that|this|same|above|previous|code|function|file|page|error|bug|script|website|app)\b/i.test(current);
+  const approvedPlanHandoff = /\[NEXORA PLAN EXECUTION HANDOFF\]/i.test(current);
+  const action = approvedPlanHandoff || /\b(?:fix|debug|patch|edit|modify|change|update|refactor|rewrite|implement|repair|optimize|review|test|continue|start|begin|proceed|execute|go ahead)\b/i.test(current);
+  const target = approvedPlanHandoff || /\b(?:it|that|this|same|above|previous|code|function|file|page|error|bug|script|website|app|plan|work|task|project)\b/i.test(current);
   const styleOnly = /\b(?:make|keep)\s+(?:it|that|this)\s+(?:easy|simple|clear|short|brief|understandable|concise)\b/i.test(current);
   if (!action || !target || styleOnly) return '';
   return 'follow-up to an explicit user coding request';
@@ -9712,9 +9786,11 @@ async function askAI(messages, parentSignal, onStream = null) {
       .slice(-8)
       .map(m => String(m.content || ''))
       .join('\n');
+    const planExecutionHandoff = /\[NEXORA PLAN EXECUTION HANDOFF\]/i.test(latestUserText);
+    const previousAssistantPlan = [...messages].slice(0, -1).reverse().find(message => message?.role === 'assistant')?.content || '';
 
-    const codingFollowUp =
-      /\b(it|that|this|same|still|again|error|bug|fails?|not working|does not work|doesn't work|continue|modify|change|update)\b/i
+    const codingFollowUp = planExecutionHandoff ||
+      /\b(it|that|this|same|still|again|error|bug|fails?|not working|does not work|doesn't work|continue|modify|change|update|start|begin|proceed|execute|implement|go ahead)\b/i
         .test(latestUserText);
 
     const delegationReason = selected === NEXORA_NATIVE_MODE
@@ -9963,6 +10039,9 @@ const routedMessages = messages.map((message, index) => {
       console.info('[NEXORA Router] Dispatching this message to askNexoraNative(); no AI provider request will be made.');
       setWorkingForActiveChat('NEXORA Native · running locally…');
       const answer = await askNexoraNative(routedMessages, timed.signal);
+      if (planExecutionHandoff && isNexoraPlanEchoResponse(answer, previousAssistantPlan)) {
+        throw new Error('NEXORA Native repeated the earlier plan instead of executing it. No completion was claimed. Select Auto or enable an external live-assist route.');
+      }
       if (isDegenerateRepetition(answer, latestUserText)) {
         throw new Error('NEXORA Native produced repetitive text. The response was discarded; try rephrasing or use another AI mode.');
       }
@@ -9995,6 +10074,9 @@ const routedMessages = messages.map((message, index) => {
           onStream
         );
 
+        if (planExecutionHandoff && isNexoraPlanEchoResponse(answer, previousAssistantPlan)) {
+          throw new Error(`${route.label} repeated the previous plan instead of executing it; NEXORA is trying the next configured provider.`);
+        }
         if (isDegenerateRepetition(answer, latestUserText)) {
           throw new Error(`${route.label} returned a repetitive response; NEXORA is trying the next configured provider.`);
         }
@@ -15296,6 +15378,11 @@ if (isSupportedTextAttachment(file)) {
         .map(message => String(message.text || ''))
         .join('\n');
 
+      const previousAssistantText = [...recentMessages.slice(0, -1)].reverse()
+        .find(message => message && message.role === 'assistant')?.text || '';
+      const planExecutionContext = buildNexoraPlanExecutionContext(typedText, previousAssistantText);
+      const planExecutionFollowUp = Boolean(planExecutionContext);
+
       const isClearFollowUp = text => {
         const value = String(text || '').trim();
         if (!value) return false;
@@ -15310,7 +15397,7 @@ if (isSupportedTextAttachment(file)) {
         return revisionOrContinuation || contextualQuestion || contextualCorrection;
       };
 
-      const preserveConversationHistory = isClearFollowUp(typedText);
+      const preserveConversationHistory = isClearFollowUp(typedText) || planExecutionFollowUp;
       // Look for continuation intent only in the latest instruction. A long
       // pasted transcript can itself contain the word "continue" many times.
       const activeInstructionText = String(typedText || '').slice(-1600);
@@ -15318,7 +15405,7 @@ if (isSupportedTextAttachment(file)) {
       // Every follow-up in an existing chat gets the bounded recent history;
       // the model decides which earlier details are relevant to this request.
       const includeConversationHistory = chat.messages.length > 1;
-      const preserveCodeContext = includeConversationHistory && isCodingRequest(recentTextForCoding);
+      const preserveCodeContext = includeConversationHistory && (isCodingRequest(recentTextForCoding) || planExecutionFollowUp);
 
 
       const nativeSelectedForTurn = currentProvider() === NEXORA_NATIVE_MODE;
@@ -15509,6 +15596,9 @@ if (isSupportedTextAttachment(file)) {
         'EXACT CONSTRAINTS: When the user requests exactly N words, count the final text and revise it until it contains exactly N words. Preserve every required literal sentence and required item. Before sending, check the word count, each required phrase, all subparts, mathematical results, code validity and consistency between the explanation and final answer.',
         'SAFETY: Follow applicable safety requirements. When a request cannot be fulfilled safely, briefly explain the limitation and offer a safe alternative.'
       ];
+      if (planExecutionFollowUp) systemParts.push(
+        'PLAN-TO-EXECUTION HANDOFF: The user has explicitly approved the plan from the immediately preceding assistant response. Execute the work now using the original goal and all relevant context already in this chat. The plan is a checklist of work to perform, not text to repeat. Do not provide another plan, summary, promise or confirmation. Start with the first unfinished step and deliver concrete output or actual actions. If a step cannot be performed with available capabilities, complete what can be completed and state the exact blocker without pretending it succeeded. Keep safety, privacy and accuracy requirements in force.'
+      );
       if (fictionalSimulationTurn) systemParts.push(
         'SIMULATION EXECUTION MODE: This is an ongoing fictional simulation. Actually run the scenario in prose; do not merely describe that a test has started or list empty setup steps. Use the context to invent missing non-canonical details when the user delegated them. Establish the objective, test subject or anomaly, named staff and roles, room/environment, baseline observations, instruments or observations at a safe high level, a sequence of meaningful test phases, dialogue or recorded log entries, unexpected findings, decisions, consequences, results and a reasoned conclusion. In timeline requests, include multiple elapsed-time entries and explain what happens at each stage, including subject/researcher responses and recorded observations. Keep the fictional clock internally consistent. Continue from the established point instead of restarting. Do not end the entire test after merely having subjects enter the room. Clearly label invented details as part of this fictional scenario; do not fabricate real-world sources. Keep procedures non-actionable where real-world harm could be enabled.'
       );
@@ -15568,12 +15658,14 @@ const messages = [
   ...history,
   {
     role: 'user',
-    content: `CURRENT USER REQUEST — answer this request directly:\n${currentContent}${pastChatContext}${context}`
+    content: `CURRENT USER REQUEST — answer this request directly:\n${currentContent}${planExecutionContext ? `\n\n${planExecutionContext}` : ''}${pastChatContext}${context}`
   }
 ];
 
       activeNativeResearchSources = Array.isArray(sources) ? sources : [];
       activeNativeQuestion = typedText;
+      activeNativePlanExecutionContext = planExecutionContext;
+      activeNativePlanSource = planExecutionFollowUp ? previousAssistantText : '';
       let answer;
       try {
         answer = await askAI(
@@ -15584,6 +15676,8 @@ const messages = [
       } finally {
         activeNativeResearchSources = [];
         activeNativeQuestion = '';
+        activeNativePlanExecutionContext = '';
+        activeNativePlanSource = '';
       }
       setStreamPreviewForActiveChat('');
       if (requestId !== requestSequence) return;
