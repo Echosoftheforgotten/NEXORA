@@ -87,28 +87,41 @@ const hordeSelection = new Function(
   '\nreturn { NEXORA_HORDE_MODEL_IDS, selectPreferredOnlineHordeModels };'
 )();
 
-test('restricts AI Horde discovery to the seven configured models in priority order', () => {
+const hordeSelectionSource = sliceBetween(
+  html,
+  'const NEXORA_HORDE_MODEL_IDS = Object.freeze([',
+  'async function askOpenAICompatible('
+);
+const hordeSelection = new Function(
+  hordeSelectionSource +
+  '\nreturn { NEXORA_HORDE_MODEL_IDS, isPublicHordeModelId, selectPreferredOnlineHordeModels };'
+)();
+
+test('uses only the five configured public model options in priority order', () => {
   const ids = hordeSelection.NEXORA_HORDE_MODEL_IDS;
-  assert.equal(ids.length, 7);
+  assert.equal(ids.length, 5);
   const shuffledCatalogue = [
     { id: 'aphrodite/TheDrummer/Skyfall-31B-v4.2', x_horde: { workers: 2 } },
     { id: 'unlisted/model', x_horde: { workers: 50 } },
     { id: 'koboldcpp/L3-8B-Stheno-v3.2', x_horde: { workers: 1 } },
     { id: 'koboldcpp/mini-magnum-12b-v1.1', x_horde: { workers: 0 } },
     { id: 'koboldcpp/Rocinante-X-12B', x_horde: { workers: 3 } },
-    { id: 'koboldcpp/Llama-3-Lumimaid-8B-v0.1', x_horde: { workers: 2 } },
-    { id: 'koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic', x_horde: { workers: 1 } },
-    { id: 'koboldcpp/gemma-4-31B-it-heretic', x_horde: { workers: 1 } }
+    { id: 'koboldcpp/Llama-3-Lumimaid-8B-v0.1', x_horde: { workers: 2 } }
   ];
   const selected = hordeSelection.selectPreferredOnlineHordeModels({ data: shuffledCatalogue });
   assert.deepEqual(selected.map(model => model.id), [
     'koboldcpp/L3-8B-Stheno-v3.2',
     'koboldcpp/Llama-3-Lumimaid-8B-v0.1',
     'koboldcpp/Rocinante-X-12B',
-    'koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic',
-    'koboldcpp/gemma-4-31B-it-heretic',
     'aphrodite/TheDrummer/Skyfall-31B-v4.2'
   ]);
+});
+
+test('filters out model labels that indicate an attempt to bypass safeguards', () => {
+  assert.equal(hordeSelection.isPublicHordeModelId('community/standard-chat-model'), true);
+  assert.equal(hordeSelection.isPublicHordeModelId('community/uncensored-placeholder'), false);
+  assert.equal(hordeSelection.isPublicHordeModelId('community/heretic-placeholder'), false);
+  assert.equal(hordeSelection.isPublicHordeModelId(''), false);
 });
 
 test('parses worker context limits and rejects unrelated token counts', () => {
@@ -172,14 +185,12 @@ test('sendCompletion rebuilds the body after AI Horde model rotation', async () 
   assert.ok(retry.messages.length < runtime.calls[0].messages.length);
 });
 
-test('tries every configured AI Horde model once in priority order before giving up', async () => {
+test('tries every configured public AI Horde model once in priority order before giving up', async () => {
   const modelPool = [
     'koboldcpp/mini-magnum-12b-v1.1',
     'koboldcpp/L3-8B-Stheno-v3.2',
     'koboldcpp/Llama-3-Lumimaid-8B-v0.1',
     'koboldcpp/Rocinante-X-12B',
-    'koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic',
-    'koboldcpp/gemma-4-31B-it-heretic',
     'aphrodite/TheDrummer/Skyfall-31B-v4.2'
   ];
   const runtime = makeRuntime({
