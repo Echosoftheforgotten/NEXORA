@@ -84,16 +84,6 @@ const hordeSelectionSource = sliceBetween(
 );
 const hordeSelection = new Function(
   hordeSelectionSource +
-  '\nreturn { NEXORA_HORDE_MODEL_IDS, selectPreferredOnlineHordeModels };'
-)();
-
-const hordeSelectionSource = sliceBetween(
-  html,
-  'const NEXORA_HORDE_MODEL_IDS = Object.freeze([',
-  'async function askOpenAICompatible('
-);
-const hordeSelection = new Function(
-  hordeSelectionSource +
   '\nreturn { NEXORA_HORDE_MODEL_IDS, isPublicHordeModelId, selectPreferredOnlineHordeModels };'
 )();
 
