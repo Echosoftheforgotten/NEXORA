@@ -58,6 +58,8 @@ In AI setup, turn off remember-on-device and save the settings. This removes the
 
 ## Help
 
+For common setup and provider problems, see the [troubleshooting guide](TROUBLESHOOTING.md).
+
 ### Q: Where do I report a bug or suggest a feature?
 Open an issue using the Bug report or Feature request template. Include the application version, browser, operating system and reproduction steps. Remove secrets and private chat content first.
 
