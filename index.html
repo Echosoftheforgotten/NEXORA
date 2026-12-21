@@ -6116,7 +6116,7 @@ function configuredProviders() {
 
   function clipNexoraContextText(text, tokenLimit, keepTail = true) {
     const value = String(text || '').trim();
-    const maxChars = Math.max(0, Math.floor(Math.max(0, tokenLimit) * 2.9));
+    const maxChars = Math.max(0, Math.floor(Math.max(0, tokenLimit) * 2.5));
     if (!value || value.length <= maxChars) return value;
     if (maxChars < 80) return value.slice(0, maxChars);
     const notice = '\n[Earlier conversation content shortened to fit the context budget.]\n';
@@ -6174,7 +6174,7 @@ function configuredProviders() {
 
     for (const item of ranked) {
       if (remaining < 48) break;
-      const userContent = clipNexoraContextText(item.turn.user, Math.min(remaining, Math.ceil(userMaxChars / 2.9)));
+      const userContent = clipNexoraContextText(item.turn.user, Math.min(remaining, Math.ceil(userMaxChars / 2.5)));
       const userCost = estimateNexoraContextTokens(userContent);
       const assistantSource = item.turn.assistant;
       let assistantContent = '';
@@ -6182,7 +6182,7 @@ function configuredProviders() {
       if (assistantSource && roomAfterUser >= 40) {
         assistantContent = clipNexoraContextText(
           assistantSource,
-          Math.min(Math.ceil(assistantMaxChars / 2.9), roomAfterUser),
+          Math.min(Math.ceil(assistantMaxChars / 2.5), roomAfterUser),
           true
         );
       }
