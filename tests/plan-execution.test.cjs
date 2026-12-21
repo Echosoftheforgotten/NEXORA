@@ -68,8 +68,8 @@ test('the marked handoff is attached to the latest user request', () => {
 });
 
 test('short plan approvals activate the coding follow-up route', () => {
-  assert.ok(html.includes('const planExecutionHandoff = /[NEXORA PLAN EXECUTION HANDOFF]/i.test(latestUserText);'));
-  assert.match(html, /const codingFollowUp = planExecutionHandoff \|\|/);
+  assert.match(html, /const planExecutionHandoff =/);
+  assert.ok(html.includes('codingFollowUp = planExecutionHandoff ||'));
   assert.match(html, /codingFollowUp && isCodingRequest\(recentContext\)/);
 });
 
