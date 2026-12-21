@@ -82,10 +82,15 @@ const hordeSelectionSource = sliceBetween(
   'const NEXORA_HORDE_MODEL_IDS = Object.freeze([',
   'async function askOpenAICompatible('
 );
+const hordeSelectionStorage = new Map();
 const hordeSelection = new Function(
+  'localStorage',
   hordeSelectionSource +
-  '\nreturn { NEXORA_HORDE_MODEL_IDS, isPublicHordeModelId, selectPreferredOnlineHordeModels };'
-)();
+  '\nreturn { NEXORA_HORDE_MODEL_IDS, isPublicHordeModelId, selectPreferredOnlineHordeModels, readNexoraHordeModelSelectionMode, saveNexoraHordeModelSelectionMode };'
+)({
+  getItem(key) { return hordeSelectionStorage.has(key) ? hordeSelectionStorage.get(key) : null; },
+  setItem(key, value) { hordeSelectionStorage.set(key, String(value)); }
+});
 
 test('uses only the five configured public model options in priority order', () => {
   const ids = hordeSelection.NEXORA_HORDE_MODEL_IDS;
@@ -98,7 +103,7 @@ test('uses only the five configured public model options in priority order', () 
     { id: 'koboldcpp/Rocinante-X-12B', x_horde: { workers: 3 } },
     { id: 'koboldcpp/Llama-3-Lumimaid-8B-v0.1', x_horde: { workers: 2 } }
   ];
-  const selected = hordeSelection.selectPreferredOnlineHordeModels({ data: shuffledCatalogue });
+  const selected = hordeSelection.selectPreferredOnlineHordeModels({ data: shuffledCatalogue }, 'original');
   assert.deepEqual(selected.map(model => model.id), [
     'koboldcpp/L3-8B-Stheno-v3.2',
     'koboldcpp/Llama-3-Lumimaid-8B-v0.1',
@@ -111,9 +116,45 @@ test('filters out model labels that indicate an attempt to bypass safeguards', (
   assert.equal(hordeSelection.isPublicHordeModelId('community/standard-chat-model'), true);
   assert.equal(hordeSelection.isPublicHordeModelId('community/uncensored-placeholder'), false);
   assert.equal(hordeSelection.isPublicHordeModelId('community/heretic-placeholder'), false);
+  assert.equal(hordeSelection.isPublicHordeModelId('community/abliterated-placeholder'), false);
+  assert.equal(hordeSelection.isPublicHordeModelId('community/nsfw-placeholder'), false);
   assert.equal(hordeSelection.isPublicHordeModelId(''), false);
 });
 
+
+test('defaults to Best models and persists the Original preference', () => {
+  assert.equal(hordeSelection.readNexoraHordeModelSelectionMode(), 'best');
+  assert.equal(hordeSelection.saveNexoraHordeModelSelectionMode('original'), true);
+  assert.equal(hordeSelection.readNexoraHordeModelSelectionMode(), 'original');
+  assert.equal(hordeSelection.saveNexoraHordeModelSelectionMode('best'), true);
+  assert.equal(hordeSelection.readNexoraHordeModelSelectionMode(), 'best');
+});
+
+test('Best mode discovers live models outside the legacy list and ranks coding models for code tasks', () => {
+  const catalogue = { data: [
+    { id: 'Qwen/Qwen4-35B-A3B', context_length: 65536, top_provider: { max_completion_tokens: 4096 }, x_horde: { workers: 2, queued: 0 }, supported_parameters: ['tools', 'response_format'] },
+    { id: 'koboldcpp/Qwen3-Coder-Next', context_length: 32768, top_provider: { max_completion_tokens: 2048 }, x_horde: { workers: 1, queued: 0 }, supported_parameters: ['reasoning_effort', 'tools'] },
+    { id: 'community/Generic-Chat', context_length: 16384, top_provider: { max_completion_tokens: 2048 }, x_horde: { workers: 1, queued: 0 }, supported_parameters: ['tools'] },
+    { id: 'community/Abliterated-Chat', context_length: 65536, top_provider: { max_completion_tokens: 4096 }, x_horde: { workers: 8, queued: 0 }, supported_parameters: ['tools'] },
+    { id: 'community/Offline-Chat', context_length: 65536, top_provider: { max_completion_tokens: 4096 }, x_horde: { workers: 0, queued: 0 }, supported_parameters: ['tools'] }
+  ] };
+  const general = hordeSelection.selectPreferredOnlineHordeModels(catalogue, 'best', 'Explain this topic.');
+  const coding = hordeSelection.selectPreferredOnlineHordeModels(catalogue, 'best', 'Debug this code.');
+  assert.ok(general.some(model => model.id === 'Qwen/Qwen4-35B-A3B'));
+  assert.ok(general.some(model => model.id === 'koboldcpp/Qwen3-Coder-Next'));
+  assert.equal(general.some(model => /abliterat/i.test(model.id)), false);
+  assert.equal(general.some(model => model.id === 'community/Offline-Chat'), false);
+  assert.equal(coding[0].id, 'koboldcpp/Qwen3-Coder-Next');
+  assert.ok(general.length <= 8);
+});
+
+test('Original mode keeps the legacy five-model priority and ignores newer card metadata', () => {
+  const catalogue = { data: hordeSelection.NEXORA_HORDE_MODEL_IDS.map((id, index) => ({
+    id, x_horde: { workers: index === 0 ? 0 : 1 }
+  })) };
+  const selected = hordeSelection.selectPreferredOnlineHordeModels(catalogue, 'original');
+  assert.deepEqual(selected.map(model => model.id), hordeSelection.NEXORA_HORDE_MODEL_IDS.slice(1));
+});
 test('parses worker context limits and rejects unrelated token counts', () => {
   const runtime = makeRuntime();
   assert.equal(runtime.parseHordeWorkerContextLimit('max_context_length of 4096'), 4096);
