@@ -6067,7 +6067,7 @@ function configuredProviders() {
       'some such than that the their theirs them themselves then there these they this those through ' +
       'to too under until up very was we were what when where which while who whom why will with would ' +
       'you your yours yourself yourselves please explain tell show make need want'
-    )).split(/\s+/));
+    ).split(/\s+/));
     const words = String(text || '').toLowerCase().match(/[a-z0-9][a-z0-9_+#.-]{1,}/g) || [];
     const normalized = words
       .map(word => word.replace(/^[._+-]+|[._+-]+$/g, ''))
