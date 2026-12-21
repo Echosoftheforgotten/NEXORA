@@ -44,3 +44,129 @@ test('baseline: Gemini retry delay remains bounded', () => {
     assert.ok(delay <= 5500);
   }
 });
+
+
+const cooldownSource = sliceBetween(
+  html,
+  'const NEXORA_PROVIDER_FAILURE_COOLDOWN_MS = Object.freeze({',
+  'async function askAI('
+);
+const cooldownRuntime = new Function(
+  cooldownSource + '\\nreturn { getNexoraProviderCooldownMs, recordNexoraProviderFailure, clearNexoraProviderFailure, filterNexoraProviderRoutes };'
+)();
+
+test('Auto mode cools down transient providers while manual provider selection remains available', () => {
+  const now = 100000;
+  const duration = cooldownRuntime.recordNexoraProviderFailure(
+    'openrouter',
+    Object.assign(new Error('HTTP 503 Service Unavailable'), { status: 503 }),
+    now
+  );
+  assert.equal(duration, 15000);
+  assert.equal(cooldownRuntime.getNexoraProviderCooldownMs('openrouter', now), 15000);
+
+  const routes = [
+    { provider: 'openrouter' },
+    { provider: 'gemini' },
+    { provider: 'aihorde' }
+  ];
+  assert.deepEqual(
+    cooldownRuntime.filterNexoraProviderRoutes(routes, 'auto', now).map(route => route.provider),
+    ['gemini', 'aihorde']
+  );
+  assert.deepEqual(
+    cooldownRuntime.filterNexoraProviderRoutes(routes, 'openrouter', now).map(route => route.provider),
+    ['openrouter', 'gemini', 'aihorde']
+  );
+
+  cooldownRuntime.clearNexoraProviderFailure('openrouter');
+  assert.equal(cooldownRuntime.getNexoraProviderCooldownMs('openrouter', now), 0);
+});
+
+test('AI Horde network/CORS failures receive a short cooldown and expire automatically', () => {
+  const now = 200000;
+  const duration = cooldownRuntime.recordNexoraProviderFailure(
+    'aihorde',
+    new TypeError('Failed to fetch'),
+    now
+  );
+  assert.equal(duration, 15000);
+  assert.equal(cooldownRuntime.getNexoraProviderCooldownMs('aihorde', now + 14999), 1);
+  assert.equal(cooldownRuntime.getNexoraProviderCooldownMs('aihorde', now + 15000), 0);
+});
+
+test('Gemini daily quota exhaustion is cooled down without repeated requests', () => {
+  const now = 300000;
+  const duration = cooldownRuntime.recordNexoraProviderFailure(
+    'gemini',
+    Object.assign(new Error('Requests per day quota exceeded'), { status: 429 }),
+    now
+  );
+  assert.equal(duration, 30 * 60 * 1000);
+  assert.equal(
+    cooldownRuntime.getNexoraProviderCooldownMs('gemini', now + 1000),
+    30 * 60 * 1000 - 1000
+  );
+});
+
+test('non-transient provider errors and aborted requests do not create a cooldown', () => {
+  const now = 400000;
+  assert.equal(cooldownRuntime.recordNexoraProviderFailure(
+    'aihorde',
+    Object.assign(new Error('Invalid request'), { status: 400 }),
+    now
+  ), 0);
+  assert.equal(cooldownRuntime.recordNexoraProviderFailure(
+    'gemini',
+    Object.assign(new Error('Request stopped'), { name: 'AbortError' }),
+    now
+  ), 0);
+  assert.equal(cooldownRuntime.getNexoraProviderCooldownMs('aihorde', now), 0);
+});
+
+test('AI Horde model discovery caches transient failure without adding a proxy', () => {
+  const discovery = sliceBetween(
+    html,
+    "const discoveryCooldownMs = getNexoraProviderCooldownMs('aihorde');",
+    'const preferredOnlineModels = selectPreferredOnlineHordeModels(modelData, selectionMode, latestHordeTask);'
+  );
+  assert.match(discovery, /recordNexoraProviderFailure\('aihorde', error\)/);
+  assert.match(discovery, /nexoraCooldownRecorded/);
+  assert.match(discovery, /https:\/\/oai\.aihorde\.net\/v1\/models/);
+  assert.doesNotMatch(discovery, /proxy\.cors\.dev|corsproxy/i);
+});
+
+test('stream chunks update the existing preview instead of rebuilding the whole transcript', () => {
+  const preview = sliceBetween(
+    html,
+    '  let streamPreviewFrame = 0;',
+    '  function makeResearchContext('
+  );
+  assert.match(preview, /conversation\.querySelector\('\[data-nx-working="true"\]'\)/);
+  assert.match(preview, /preview\.textContent = working\.preview/);
+  assert.match(preview, /preview\.remove\(\)/);
+  assert.equal((preview.match(/renderConversation\(\)/g) || []).length, 1);
+});
+
+test('conversation rendering uses one fragment commit and stable original message indexes', () => {
+  const render = sliceBetween(
+    html,
+    '  let conversationScrollFrame = 0;',
+    '  async function copyNexoraText('
+  );
+  assert.match(render, /document\.createDocumentFragment\(\)/);
+  assert.match(render, /conversation\.replaceChildren\(renderFragment\)/);
+  assert.match(render, /chat\.messages\.map\(\(message, index\) => \(\{ message, index \}\)\)/);
+  assert.match(render, /renderIndex === messages\.length - 1/);
+  assert.doesNotMatch(render, /chat\.messages\.indexOf\(message\)/);
+});
+
+test('sendMessage locks duplicate submissions before its first asynchronous wait', () => {
+  const send = sliceBetween(
+    html,
+    'async function sendMessage() {',
+    '// Replace the preview-only click handler'
+  );
+  assert.ok(send.indexOf('if (busy) return;') >= 0);
+  assert.ok(send.indexOf('if (busy) return;') < send.indexOf('await STORAGE_READY'));
+});
