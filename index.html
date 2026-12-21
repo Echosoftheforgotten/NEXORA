@@ -8767,16 +8767,13 @@ function scoreHordeModel(model, isCodingTask = false) {
 function selectPreferredOnlineHordeModels(modelData, mode = 'best', taskText = '') {
   const cards = Array.isArray(modelData?.data) ? modelData.data : [];
   const onlineCards = new Map(
-    cards.filter(model => {
-      const workers = Number(model?.x_horde?.workers || 0);
-      const context = Number(model?.context_length || model?.top_provider?.context_length || 0);
-      const completion = Number(model?.top_provider?.max_completion_tokens || 0);
-      const modality = String(model?.architecture?.modality || 'text->text');
-      return isPublicHordeModelId(model?.id) && workers > 0 &&
-        context >= 2048 && completion >= 256 && /text.*->text/i.test(modality);
-    }).map(model => [String(model.id), model])
+    cards.filter(model =>
+      isPublicHordeModelId(model?.id) && Number(model?.x_horde?.workers || 0) > 0
+    ).map(model => [String(model.id), model])
   );
 
+  // Original deliberately preserves the old allowlist and its old eligibility
+  // rule: only a matching ID with at least one online worker is required.
   if (mode === 'original') {
     return NEXORA_HORDE_MODEL_IDS
       .filter(isPublicHordeModelId)
@@ -8784,9 +8781,15 @@ function selectPreferredOnlineHordeModels(modelData, mode = 'best', taskText = '
       .filter(Boolean);
   }
 
+  const candidates = [...onlineCards.values()].filter(model => {
+    const context = Number(model?.context_length || model?.top_provider?.context_length || 0);
+    const completion = Number(model?.top_provider?.max_completion_tokens || 0);
+    const modality = String(model?.architecture?.modality || 'text->text');
+    return context >= 2048 && completion >= 256 && /text.*->text/i.test(modality);
+  });
   const isCodingTask = /\b(?:code|coding|debug|programming|developer|software|html|css|javascript|typescript|python|sql|refactor|repository|github)\b/i
     .test(String(taskText || ''));
-  return [...onlineCards.values()]
+  return candidates
     .sort((a, b) =>
       scoreHordeModel(b, isCodingTask) - scoreHordeModel(a, isCodingTask) ||
       String(a.id).localeCompare(String(b.id))
