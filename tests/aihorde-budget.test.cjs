@@ -77,6 +77,40 @@ function conversation(total = 10, chars = 1200) {
   return messages;
 }
 
+const hordeSelectionSource = sliceBetween(
+  html,
+  'const NEXORA_HORDE_MODEL_IDS = Object.freeze([',
+  'async function askOpenAICompatible('
+);
+const hordeSelection = new Function(
+  hordeSelectionSource +
+  '\nreturn { NEXORA_HORDE_MODEL_IDS, selectPreferredOnlineHordeModels };'
+)();
+
+test('restricts AI Horde discovery to the seven configured models in priority order', () => {
+  const ids = hordeSelection.NEXORA_HORDE_MODEL_IDS;
+  assert.equal(ids.length, 7);
+  const shuffledCatalogue = [
+    { id: 'aphrodite/TheDrummer/Skyfall-31B-v4.2', x_horde: { workers: 2 } },
+    { id: 'unlisted/model', x_horde: { workers: 50 } },
+    { id: 'koboldcpp/L3-8B-Stheno-v3.2', x_horde: { workers: 1 } },
+    { id: 'koboldcpp/mini-magnum-12b-v1.1', x_horde: { workers: 0 } },
+    { id: 'koboldcpp/Rocinante-X-12B', x_horde: { workers: 3 } },
+    { id: 'koboldcpp/Llama-3-Lumimaid-8B-v0.1', x_horde: { workers: 2 } },
+    { id: 'koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic', x_horde: { workers: 1 } },
+    { id: 'koboldcpp/gemma-4-31B-it-heretic', x_horde: { workers: 1 } }
+  ];
+  const selected = hordeSelection.selectPreferredOnlineHordeModels({ data: shuffledCatalogue });
+  assert.deepEqual(selected.map(model => model.id), [
+    'koboldcpp/L3-8B-Stheno-v3.2',
+    'koboldcpp/Llama-3-Lumimaid-8B-v0.1',
+    'koboldcpp/Rocinante-X-12B',
+    'koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic',
+    'koboldcpp/gemma-4-31B-it-heretic',
+    'aphrodite/TheDrummer/Skyfall-31B-v4.2'
+  ]);
+});
+
 test('parses worker context limits and rejects unrelated token counts', () => {
   const runtime = makeRuntime();
   assert.equal(runtime.parseHordeWorkerContextLimit('max_context_length of 4096'), 4096);
@@ -136,6 +170,36 @@ test('sendCompletion rebuilds the body after AI Horde model rotation', async () 
   const retry = runtime.calls[1];
   assert.ok(runtime.estimatePromptTokens(retry.messages) + retry.max_tokens + 384 <= 4096);
   assert.ok(retry.messages.length < runtime.calls[0].messages.length);
+});
+
+test('tries every configured AI Horde model once in priority order before giving up', async () => {
+  const modelPool = [
+    'koboldcpp/mini-magnum-12b-v1.1',
+    'koboldcpp/L3-8B-Stheno-v3.2',
+    'koboldcpp/Llama-3-Lumimaid-8B-v0.1',
+    'koboldcpp/Rocinante-X-12B',
+    'koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic',
+    'koboldcpp/gemma-4-31B-it-heretic',
+    'aphrodite/TheDrummer/Skyfall-31B-v4.2'
+  ];
+  const runtime = makeRuntime({
+    initialModel: modelPool[0],
+    modelPool,
+    modelCards: modelPool.map(id => ({
+      id, context_length: 8192, max_completion_tokens: 4096, supported_parameters: []
+    })),
+    readJsonResponse: async () => {
+      const error = new Error('NoEligibleWorker');
+      error.status = 503;
+      error.code = 'NoEligibleWorker';
+      throw error;
+    }
+  });
+  await assert.rejects(
+    runtime.sendCompletion(conversation(4, 250), 512, false),
+    /NoEligibleWorker/
+  );
+  assert.deepEqual(runtime.calls.map(request => request.model), modelPool);
 });
 
 test('uses the reported 4096 worker ceiling on the compact retry', async () => {
