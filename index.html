@@ -6071,6 +6071,11 @@ function configuredProviders() {
     const words = String(text || '').toLowerCase().match(/[a-z0-9][a-z0-9_+#.-]{1,}/g) || [];
     const normalized = words
       .map(word => word.replace(/^[._+-]+|[._+-]+$/g, ''))
+      .map(word => word.length > 5 && word.endsWith('ies')
+        ? word.slice(0, -3) + 'y'
+        : word.length > 4 && word.endsWith('s') && !word.endsWith('ss')
+          ? word.slice(0, -1)
+          : word)
       .filter(word => word.length >= 2 && !stopWords.has(word) && !/^\d+$/.test(word));
     return [...new Set(normalized)].slice(0, 40);
   }
