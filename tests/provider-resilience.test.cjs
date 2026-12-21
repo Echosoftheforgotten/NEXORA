@@ -170,3 +170,42 @@ test('sendMessage locks duplicate submissions before its first asynchronous wait
   assert.ok(send.indexOf('if (busy) return;') >= 0);
   assert.ok(send.indexOf('if (busy) return;') < send.indexOf('await STORAGE_READY'));
 });
+
+
+test('a manual AI Horde selection can retry even while Auto mode has it cooling down', () => {
+  const discovery = sliceBetween(
+    html,
+    "const discoveryCooldownMs = getNexoraProviderCooldownMs('aihorde');",
+    'let modelData;'
+  );
+  assert.match(discovery, /const manualHordeSelection = currentProvider\(\) === 'aihorde'/);
+  assert.match(discovery, /discoveryCooldownMs > 0 && !manualHordeSelection/);
+});
+
+test('AI Horde empty online-model catalogues are classified as transient worker failures', () => {
+  const noWorkers = sliceBetween(
+    html,
+    'if (!preferredOnlineModels.length) {',
+    'askOpenAICompatible.hordeModelCards = preferredOnlineModels;'
+  );
+  assert.match(noWorkers, /noWorkersError\.status = 503/);
+  assert.match(noWorkers, /noWorkersError\.code = 'NoEligibleWorker'/);
+});
+
+test('legacy sidebar chat rendering builds a fragment and avoids transcript HTML reparsing', () => {
+  const legacyRenderer = sliceBetween(
+    html,
+    'let legacyRenderScrollFrame = 0;',
+    'function sendMessage() {'
+  );
+  assert.match(legacyRenderer, /document\.createDocumentFragment\(\)/);
+  assert.match(legacyRenderer, /conversationNode\.replaceChildren\(fragment\)/);
+  assert.match(legacyRenderer, /answer\.textContent = String\(message\.text \|\| ''\)/);
+  assert.doesNotMatch(legacyRenderer, /conversationNode\.innerHTML\s*=/);
+  assert.match(legacyRenderer, /if \(!legacyRenderScrollFrame\)/);
+});
+
+test('Gemini retry quota matching recognises the RPD shorthand', () => {
+  const quota = Object.assign(new Error('RPD quota reached'), { status: 429 });
+  assert.equal(geminiRetry.isRetryableGeminiError(quota, 0), false);
+});
