@@ -5,7 +5,7 @@
         <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
         <meta name="theme-color" content="#f7f5f0"/>
         <link rel="icon" href="data:,"/>
-        <title>NEXORA — Your space to think · V23 Reasoning & Research</title>
+        <title>NEXORA — Your space to think · Improved local AI workspace</title>
         <style>
             :root {
                 --bg: #f7f6f2;
@@ -1326,13 +1326,44 @@
   function mergeChats(primary, legacy) {
     const map = new Map();
     for (const rawItem of [...safeArray(primary), ...safeArray(legacy)]) {
-      if (!rawItem || !rawItem.id) continue;
-      // Normalize imported/legacy records so one malformed message cannot break rendering or prompt assembly.
+      if (!rawItem || typeof rawItem !== 'object' || !rawItem.id) continue;
+      const messages = safeArray(rawItem.messages).slice(-5000)
+        .filter(message => message && typeof message === 'object' && !Array.isArray(message))
+        .map(message => {
+          const role = message.role === 'assistant' ? 'assistant' : 'user';
+          const normalized = {
+            role,
+            text: String(message.text ?? message.content ?? '').slice(0, 200000),
+            at: message.at != null && Number.isFinite(Number(message.at)) ? Number(message.at) : Date.now()
+          };
+          if (role === 'assistant' && Array.isArray(message.sources)) {
+            normalized.sources = message.sources.slice(0, 30).map(source => {
+              if (!source || typeof source !== 'object' || Array.isArray(source)) return null;
+              let url = '';
+              try {
+                const parsed = new URL(String(source.url || ''));
+                if (parsed.protocol === 'http:' || parsed.protocol === 'https:') url = parsed.href;
+              } catch (_) {}
+              return url ? {
+                url,
+                title: String(source.title || source.source || 'Source').slice(0, 300),
+                source: String(source.source || '').slice(0, 120),
+                text: String(source.text || source.summary || '').slice(0, 12000)
+              } : null;
+            }).filter(Boolean);
+          }
+          return normalized;
+        });
       const item = {
-        ...rawItem,
-        id: String(rawItem.id),
-        title: String(rawItem.title || 'New chat'),
-        messages: safeArray(rawItem.messages).filter(message => message && typeof message === 'object')
+        id: String(rawItem.id).slice(0, 120),
+        title: String(rawItem.title || 'New chat').slice(0, 120),
+        messages,
+        summary: String(rawItem.summary || '').slice(0, 2500),
+        pinned: Boolean(rawItem.pinned),
+        archived: Boolean(rawItem.archived),
+        created: rawItem.created != null && Number.isFinite(Number(rawItem.created)) ? Number(rawItem.created) : 0,
+        updated: rawItem.updated != null && Number.isFinite(Number(rawItem.updated)) ? Number(rawItem.updated) : 0,
+        __nexoraSnapshot: rawItem.__nexoraSnapshot === true
       };
       const previous = map.get(item.id);
       const oldTime = Number(previous && previous.updated) || 0;
@@ -1598,7 +1629,7 @@
                         <div class="avatar">M</div>
                         <div class="account-meta">
                             <div class="account-name">My workspace</div>
-                            <div class="account-sub">Personal · UI preview</div>
+                            <div class="account-sub">Personal · Local workspace</div>
                         </div>
                         <span class="dots">···</span>
                     </div>
@@ -1709,13 +1740,13 @@
                         <textarea id="promptInput" rows="2" placeholder="Message NEXORA…" aria-label="Write a message"></textarea>
                         <div class="composer-bottom">
                             <div class="composer-tools">
-                                <button type="button" class="tool-btn" id="attachBtn" title="Attach a file">
+                                <button type="button" class="tool-btn" id="attachBtn" title="Attach a text file (TXT, MD, CSV, JSON, JS, HTML, CSS, XML, or LOG; max 150 KB)" aria-label="Attach a text file">
                                     <svg viewBox="0 0 24 24">
                                         <path d="m20.5 11.5-8.8 8.8a5 5 0 0 1-7.1-7.1l9.2-9.1a3.5 3.5 0 0 1 5 5l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/>
                                     </svg>
                                 </button>
-                                <input type="file" id="fileInput" hidden/>
-                                <button type="button" class="tool-btn labelled" id="toolsBtn" title="Tools (visual placeholder)">
+                                <input type="file" id="fileInput" hidden accept=".txt,.md,.csv,.json,.js,.html,.css,.xml,.log,text/plain,text/csv,application/json,application/xml" aria-label="Choose a text attachment"/>
+                                <button type="button" class="tool-btn labelled" id="toolsBtn" title="Open public research sources">
                                     <svg viewBox="0 0 24 24">
                                         <path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/>
                                         <circle cx="12" cy="12" r="4"/>
@@ -1733,7 +1764,8 @@
                             </div>
                         </div>
                     </div>
-                    <div class="composer-foot">NEXORA can make mistakes. Connect a model to enable real responses.</div>
+                    <div class="composer-foot">NEXORA can make mistakes. Verify important details.</div>
+                    <div id="nxPrivacyNotice" role="note" aria-live="polite" style="max-width:740px;margin:4px auto 0;padding:0 12px;color:var(--muted);font-size:10px;line-height:1.4;text-align:center">Messages may be sent to external AI and research providers.</div>
                 </div>
             </main>
         </div>
@@ -1898,7 +1930,7 @@
                     clearAttachment();
                     renderLists();
                     renderActive();
-                    toast('Message saved in this UI preview');
+                    toast('Message saved locally. The AI connector is unavailable; reload the app.');
                 }
                 function titleFrom(s) {
                     const words = s.trim().split(/\s+/).slice(0, 6).join(' ');
@@ -2137,7 +2169,7 @@ try {
                 }
                 ;
                 $('removeAttachment').onclick = clearAttachment;
-                $('toolsBtn').onclick = () => toast('Tools will be available when features are connected');
+                $('toolsBtn').onclick = () => toast('The research catalogue is unavailable; reload the app and try again.');
                 $('suggestionsFallback');
                 document.querySelectorAll('.suggestion').forEach(b => b.onclick = () => {
                     $('promptInput').value = b.dataset.prompt;
@@ -2269,6 +2301,7 @@ try {
   const DEPTH_KEY = 'nexora_research_depth_v5';
   const PROVIDER_KEY = 'nexora_ai_provider_v5';
   const API_KEYS_KEY = 'nexora_api_keys_local_v4';
+  const KEY_PERSISTENCE_KEY = 'nexora_keys_remember_on_device_v1';
   const LEGACY_API_KEYS_KEY = 'nexora_api_keys_session_v3';
   const HORDE_KEY_VISIBILITY_KEY = 'nexora_aihorde_key_visibility_v1';
   const NATIVE_LIVE_ASSIST_KEY = 'nexora_native_live_assist_v1';
@@ -2316,6 +2349,13 @@ try {
 
   const input = $('promptInput');
   const sendButton = $('sendBtn');
+  const attachmentInput = $('fileInput');
+  const MAX_ATTACHMENT_BYTES = 150000;
+  const MAX_ATTACHMENT_CHARS = 30000;
+  const TEXT_ATTACHMENT_EXTENSION = /\.(txt|md|csv|json|js|html|css|xml|log)$/i;
+  function isSupportedTextAttachment(file) {
+    return Boolean(file && Number(file.size) <= MAX_ATTACHMENT_BYTES && TEXT_ATTACHMENT_EXTENSION.test(String(file.name || '')));
+  }
   const conversation = $('conversation');
   const welcome = $('welcome');
   if (!input || !sendButton || !conversation || !welcome) {
@@ -4660,7 +4700,7 @@ updateNexoraVoiceToggle();
   const composerFoot = document.querySelector('.composer-foot');
   if (modelLabel) modelLabel.textContent = 'NEXORA · AI setup required';
   if (composerFoot) composerFoot.textContent =
-    'Nexora · Dedicated coding models · The Best Artificial Intelligence.';
+    'NEXORA can make mistakes. Verify important details.';
 
   function currentProvider() {
     let saved = '';
@@ -5808,12 +5848,25 @@ updateNexoraVoiceToggle();
     return finishLocal(localFallback, 'Ready · local fallback · model could not produce a reliable answer.');
   }
 
+  function shouldRememberApiKeys() {
+    try {
+      const preference = localStorage.getItem(KEY_PERSISTENCE_KEY);
+      if (preference === 'yes') return true;
+      if (preference === 'no') return false;
+      // Existing saved keys were explicitly persisted by older builds. Keep
+      // that user choice until they turn off device storage in AI setup.
+      return Boolean(localStorage.getItem(API_KEYS_KEY));
+    } catch (_) {
+      return false;
+    }
+  }
+
   function readApiKeys() {
     let localStored = null;
     let sessionStored = null;
-    try { localStored = JSON.parse(localStorage.getItem(API_KEYS_KEY) || 'null'); } catch (_) {}
-    // Prefer session values because they may contain a newer key saved after
-    // localStorage quota/security errors; retain local values missing from session.
+    if (shouldRememberApiKeys()) {
+      try { localStored = JSON.parse(localStorage.getItem(API_KEYS_KEY) || 'null'); } catch (_) {}
+    }
     try {
       sessionStored = JSON.parse(
         sessionStorage.getItem(API_KEYS_KEY) ||
@@ -5821,29 +5874,40 @@ updateNexoraVoiceToggle();
         'null'
       );
     } catch (_) {}
-
     const validObject = value =>
       value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     const merged = { ...validObject(localStored), ...validObject(sessionStored) };
-    if (Object.keys(merged).length) {
-      memoryKeys = merged;
-      try {
-        if (!localStorage.getItem(API_KEYS_KEY)) {
-          localStorage.setItem(API_KEYS_KEY, JSON.stringify(merged));
-        }
-      } catch (_) {}
-    }
+    if (Object.keys(merged).length) memoryKeys = merged;
     return { ...memoryKeys };
   }
 
-  function saveApiKeys(keys) {
+  function saveApiKeys(keys, rememberOnDevice = false) {
     memoryKeys = { ...keys };
-    let persisted = false;
-    // Local persistence is intentional: this lets a validated key survive browser restarts.
-    try { localStorage.setItem(API_KEYS_KEY, JSON.stringify(memoryKeys)); persisted = true; }
-    catch (error) { showToast('Browser storage blocked persistent key saving. The key will only last for this page.'); }
-    try { sessionStorage.setItem(API_KEYS_KEY, JSON.stringify(memoryKeys)); } catch (_) {}
-    return persisted;
+    let sessionSaved = false;
+    let persistent = false;
+    try {
+      sessionStorage.setItem(API_KEYS_KEY, JSON.stringify(memoryKeys));
+      sessionSaved = true;
+    } catch (_) {}
+    try {
+      localStorage.setItem(KEY_PERSISTENCE_KEY, rememberOnDevice ? 'yes' : 'no');
+      if (rememberOnDevice) {
+        localStorage.setItem(API_KEYS_KEY, JSON.stringify(memoryKeys));
+        persistent = true;
+      } else {
+        localStorage.removeItem(API_KEYS_KEY);
+        localStorage.removeItem(LEGACY_API_KEYS_KEY);
+      }
+    } catch (error) {
+      if (rememberOnDevice) {
+        try {
+          localStorage.removeItem(API_KEYS_KEY);
+          localStorage.setItem(KEY_PERSISTENCE_KEY, 'no');
+        } catch (_) {}
+      }
+      console.warn('NEXORA could not persist API keys:', error);
+    }
+    return { sessionSaved, persistent, rememberRequested: rememberOnDevice };
   }
 
   // Gemini 3.5 Flash-Lite: stable GA model with a 1M-token input window and 65,536-token output cap.
@@ -7095,7 +7159,7 @@ function saveChat(chats, chat) {
   }
   addNexoraHubButton();
   const hubHint = document.querySelector('.composer-foot');
-  if (hubHint && !hubHint.dataset.nxHubHint) { hubHint.dataset.nxHubHint = '1'; hubHint.textContent = 'Enter to send · Shift+Enter for a new line · Ctrl+Shift+P for the NEXORA Hub'; }
+  if (hubHint && !hubHint.dataset.nxHubHint) { hubHint.dataset.nxHubHint = '1'; hubHint.textContent = 'Enter to send · Shift+Enter for a new line · Ctrl+Shift+P opens the Hub · Verify important details.'; }
   document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p') {
       event.preventDefault();
@@ -7257,13 +7321,17 @@ function setBusy(value) {
       </div>
 
       <p class="nx-modal-note">
-        IMPORTANT: Google only guarantees $0 usage on its Free tier. Do not link Cloud Billing to the Gemini project. NEXORA cannot inspect a key's billing status. Google states that Free-tier content may be used to improve its products. If you cannot confirm the project is unbilled, leave the Gemini key blank.
+        IMPORTANT: Google only guarantees $0 model usage on its Free tier. Do not link Cloud Billing to the Gemini project. NEXORA cannot inspect a key's billing status. Google states that Free-tier content may be used to improve its products. If you cannot confirm the project is unbilled, leave the Gemini key blank. Google's built-in Search grounding is unavailable to Gemini API Free-tier projects for Gemini 3.5; NEXORA instead searches its public Wikipedia/Wikidata research sources for lookup and logic-puzzle questions. Paid-tier projects have a separate grounding allowance and charges.
       </p>
 
       <p class="nx-modal-note">
         Coding requests use Particle-1 (free), then Flint (free). AI Horde uses your saved API key when supplied, otherwise it uses anonymous access. Auto mode tries configured free providers first and AI Horde last. All providers have usage limits and may be unavailable.
       </p>
 
+      <label class="nx-modal-note" style="display:flex;align-items:flex-start;gap:8px;line-height:1.45">
+        <input id="nxRememberApiKeys" type="checkbox" style="width:auto;margin-top:2px;flex:none" ${shouldRememberApiKeys() ? 'checked' : ''} />
+        <span><strong>Remember API keys on this device</strong><br/>Off by default for new keys. When off, keys stay in this browser tab session. When on, they are stored in browser storage and may be readable to someone with access to this browser profile.</span>
+      </label>
       <div class="nx-modal-actions">
         <button type="button" id="nxClearKeys">Clear API keys</button>
         <button type="button" data-close>Close</button>
@@ -7323,8 +7391,8 @@ function setBusy(value) {
     });
 
     $('nxClearKeys').addEventListener('click', () => {
-      const existing = readApiKeys();
-      saveApiKeys({ ...existing, aihorde: '', openrouter: '', gemini: '' });
+      saveApiKeys({}, false);
+      $('nxRememberApiKeys').checked = false;
       try { localStorage.removeItem(LEGACY_API_KEYS_KEY); localStorage.removeItem('nexora_gemini_unbilled_confirmed_v1'); } catch (_) {}
 
       $('nxKey_aihorde').value = '';
@@ -7368,7 +7436,7 @@ function setBusy(value) {
           if (!result.ok) { showToast(`${provider}: ${result.message}`); return; }
           showToast(`${provider}: ${result.detail || 'API key verified.'}`);
         }
-        const keysPersisted = saveApiKeys(nextKeys);
+        const keySave = saveApiKeys(nextKeys, $('nxRememberApiKeys').checked);
         const nativeAssistPersisted = saveNativeLiveAssist(nextNativeLiveAssist);
         saveProvider(nextProvider);
         try {
@@ -7377,19 +7445,25 @@ function setBusy(value) {
         } catch (_) {}
         backdrop.classList.remove('open');
         updateProviderLabels();
-        showToast(!keysPersisted
-          ? 'AI settings are active for this session, but browser storage prevented saving keys across restarts.'
+        const providerMessage = nextProvider === 'aihorde'
+          ? 'AI Horde selected · anonymous free access remains available.'
+          : nextProvider === 'openrouter'
+            ? 'OpenRouter selected · free model routes only.'
+            : nextProvider === 'gemini'
+              ? 'Gemini selected · configured model only.'
+              : nextProvider === NEXORA_NATIVE_MODE
+                ? 'NEXORA Native selected · local inference; coding delegation can use AI Horde.'
+                : 'Auto mode saved · configured providers first, AI Horde fallback.';
+        const keyMessage = keySave.persistent
+          ? 'API keys remembered on this device.'
+          : keySave.rememberRequested
+            ? 'Persistent key storage failed; keys are active for this tab only.'
+            : 'API keys are active for this tab session only.';
+        showToast(!keySave.sessionSaved && !keySave.persistent
+          ? 'Browser storage is blocked; API keys are active only until this page reloads.'
           : !nativeAssistPersisted
-            ? 'AI settings saved, but the Native live-assist preference could not be persisted.'
-          : nextProvider === 'aihorde'
-            ? 'AI Horde selected · free access; anonymous use remains available.'
-            : nextProvider === 'openrouter'
-              ? 'OpenRouter selected · free model IDs only; key saved on this device.'
-              : nextProvider === 'gemini'
-                ? 'Gemini selected · configured model only; key saved on this device.'
-                : nextProvider === NEXORA_NATIVE_MODE
-                  ? 'NEXORA Native selected · independent local model; coding requests use AI Horde.'
-                  : 'Auto mode saved · configured free providers first, AI Horde fallback.');
+            ? `${providerMessage} ${keyMessage} The Native live-assist preference could not be persisted.`
+            : `${providerMessage} ${keyMessage}`);
       } finally {
         button.disabled = false;
         button.textContent = oldLabel;
@@ -7424,6 +7498,13 @@ function updateProviderLabels() {
       ? (nativeModel ? 'Native · local' : 'Native · loading')
       : providerReady ? (provider === 'auto' ? 'AI ready · Auto' : 'AI ready') : 'AI setup needed';
     statusPill.innerHTML = `<span class="status-dot"></span>${statusText}`;
+  }
+
+  const privacyNotice = $('nxPrivacyNotice');
+  if (privacyNotice) {
+    privacyNotice.textContent = provider === NEXORA_NATIVE_MODE
+      ? 'Native inference runs on this device. Research queries use public services, and enabled coding delegation can use AI Horde.'
+      : 'Your prompt and relevant conversation context may go to external AI providers. Research may also contact public APIs. Avoid sensitive information.';
   }
 }
 
@@ -8360,7 +8441,7 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       askOpenAICompatible.hordeModelPool = askOpenAICompatible.hordeModelCards
         .map(model => model.id);
 
-      modelId = askOpenAICompatible.hordeModelPool[0];
+      modelId = 'koboldcpp/mini-magnum-12b-v1.1';
 
       askOpenAICompatible.hordeModelId = modelId;
       askOpenAICompatible.hordeModelAt = Date.now();
@@ -9259,6 +9340,24 @@ function isFictionalSimulationRequest(text) {
 
 function hasExplicitResearchIntent(text) {
   return /\b(?:search(?: the web)?|look up|lookup|browse|research(?: sources?| papers?| studies?)?|find sources?|cite (?:sources|studies)|references?|citations?|fact[- ]?check|verify|latest|most recent|current|today|news|statistics|academic papers?|peer[- ]reviewed)\b/i.test(String(text || ''));
+}
+
+function isLogicPuzzleResearchQuery(text) {
+  const value = String(text || '').trim();
+  if (!value) return false;
+  const lookupIntent = hasExplicitResearchIntent(value);
+  const asksToCreatePuzzle = /^(?:please\s+)?(?:write|create|make|invent|generate|compose)\b[\s\S]{0,100}\b(?:puzzle|riddle|brain teaser)\b/i.test(value);
+  if (!lookupIntent && asksToCreatePuzzle) return false;
+  return /\b(?:riddle|puzzle|brain teaser|logic problem|perfect logician|logic puzzle)\b/i.test(value);
+}
+
+function buildLogicPuzzleResearchQuery(text) {
+  return String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
 }
 
 function isHypotheticalAnalysisRequest(text) {
@@ -10490,6 +10589,7 @@ if (!attempt.isProxy && status >= 400 && status < 600 && status !== 408) {
   function shouldResearch(text) {
     const t = String(text || '').trim();
     if (!t || isNoResearchReasoningTurn(t)) return false;
+    if (isLogicPuzzleResearchQuery(t)) return true;
     if (isSCPQuery(t)) return true;
     if (isMedicalQuizQuery(t)) return true;
     if (extraResearchIntent(t)) return true;
@@ -10516,7 +10616,7 @@ if (!attempt.isProxy && status >= 400 && status < 600 && status !== 408) {
      isPublicHolidayQuery(t) ||
      isSunriseSunsetQuery(t)
    ) return true;
-    if (/\b(search|look\s*up|lookup|research|find out|latest|most recent|current|today|yesterday|this week|right now|news|who won|what happened|when did|where is|source|sources|fact.?check|verify|weather|forecast|exchange rate|convert|books about|research paper|academic papers|define|definition|meaning of|dictionary|species|taxonomy|biodiversity|earthquake|tv show|tv series|pokemon|pokémon|npm package|pypi|python package|gdp|gross domestic product|inflation|consumer prices|unemployment|population|life expectancy|exports|imports|economic indicators|world bank data|headlines|current events)\b/i.test(t)) return true;
+    if (/\b(search|look(?:\s+(?:it|this|that))?\s*up|lookup|research|find out|latest|most recent|current|today|yesterday|this week|right now|news|who won|what happened|when did|where is|source|sources|fact.?check|verify|weather|forecast|exchange rate|convert|books about|research paper|academic papers|define|definition|meaning of|dictionary|species|taxonomy|biodiversity|earthquake|tv show|tv series|pokemon|pokémon|npm package|pypi|python package|gdp|gross domestic product|inflation|consumer prices|unemployment|population|life expectancy|exports|imports|economic indicators|world bank data|headlines|current events)\b/i.test(t)) return true;
     return false;
   }
 
@@ -14605,7 +14705,10 @@ if (!attempt.isProxy && status >= 400 && status < 600 && status !== 408) {
 
   async function research(text, depth, signal) {
     if (isNoResearchReasoningTurn(text)) return [];
-    const query = extractResearchQuery(text);
+    const puzzleResearch = isLogicPuzzleResearchQuery(text);
+    const query = puzzleResearch
+      ? buildLogicPuzzleResearchQuery(text)
+      : extractResearchQuery(text);
     const limit = depth === 'low' ? 2 : depth === 'medium' ? 4 : 6;
     const tasks = [];
 
@@ -14629,7 +14732,8 @@ if (!attempt.isProxy && status >= 400 && status < 600 && status !== 408) {
     const scpQuery = hasSCPNumber || (isSCPQuery(text) && explicitSCPLookup && !isPlaceholderSCP);
 
     const explicitResearchIntent =
-      /\b(research|search|look up|find sources?|sources?|references?|citations?|fact-check|verify|latest|current|statistics|academic papers?|studies)\b/i.test(String(text || ''));
+      isLogicPuzzleResearchQuery(text) ||
+      /\b(research|search|look(?:\s+(?:it|this|that))?\s*up|find sources?|sources?|references?|citations?|fact-check|verify|latest|current|statistics|academic papers?|studies)\b/i.test(String(text || ''));
 
     const isCreativeGenerationRequest =
       /\b(generate|create|write|draft|compose|simulate|continue|roleplay|imagine|invent|fictional|story|scene|script|test log|experiment log)\b/i.test(String(text || '')) &&
@@ -15050,6 +15154,10 @@ async function sendMessage() {
     const typedText = originalDraft.trim();
     const fileInput = $('fileInput');
     const file = fileInput?.files?.[0] || null;
+    if (file && !isSupportedTextAttachment(file)) {
+      showToast('Choose a supported text file no larger than 150 KB.');
+      return;
+    }
     if (!typedText && !file) return;
 
     // Create the abort controller and mark the UI busy before the first await.
@@ -15100,13 +15208,10 @@ async function sendMessage() {
     let userText = typedText;
     if (file) {
       let fileNote = `\n\n[Attachment: ${file.name}]`;
-if (
-  file.size <= 150000 &&
-  /\.(txt|md|csv|json|js|html|css|xml|log)$/i.test(file.name)
-) {
+if (isSupportedTextAttachment(file)) {
   try {
     const fileContents = await file.text();
-    const maxAttachmentChars = 30000;
+    const maxAttachmentChars = MAX_ATTACHMENT_CHARS;
 
     fileNote += '\n\nFile contents:\n' +
       fileContents.slice(0, maxAttachmentChars);
@@ -15119,8 +15224,7 @@ if (
     fileNote += '\n(File contents could not be read.)';
   }
 } else {
-  fileNote +=
-    '\n(Unsupported file type or attachment exceeds 150 KB.)';
+  fileNote += '\n(Only supported text files up to 150 KB can be read.)';
 }
       userText += fileNote;
     }
@@ -15526,8 +15630,16 @@ const messages = [
   input.addEventListener('input', () => {
     sendButton.disabled = busy || (!input.value.trim() && !($('fileInput')?.files?.length));
   });
-  $('fileInput')?.addEventListener('change', () => {
-    sendButton.disabled = busy || (!input.value.trim() && !($('fileInput')?.files?.length));
+  attachmentInput?.addEventListener('change', event => {
+    const file = event.currentTarget.files?.[0];
+    if (file && !isSupportedTextAttachment(file)) {
+      event.currentTarget.value = '';
+      sendButton.disabled = busy || !input.value.trim();
+      showToast('Choose TXT, MD, CSV, JSON, JS, HTML, CSS, XML, or LOG up to 150 KB.');
+    }
+  }, true);
+  attachmentInput?.addEventListener('change', () => {
+    sendButton.disabled = busy || (!input.value.trim() && !attachmentInput.files?.length);
   });
 
   // Only sync after actions that can switch the active conversation.
