@@ -8374,14 +8374,16 @@ const NEXORA_HORDE_MODEL_IDS = Object.freeze([
   "koboldcpp/L3-8B-Stheno-v3.2",
   "koboldcpp/Llama-3-Lumimaid-8B-v0.1",
   "koboldcpp/Rocinante-X-12B",
-  "koboldcpp/Gemma-4-E4B-it-Ultra-Uncensored-Heretic",
-  "koboldcpp/gemma-4-31B-it-heretic",
   "aphrodite/TheDrummer/Skyfall-31B-v4.2"
 ]);
 
+function isPublicHordeModelId(id) {
+  return typeof id === 'string' && !/(?:uncensored|heretic)/i.test(id);
+}
+
 function selectPreferredOnlineHordeModels(modelData) {
   const onlineCards = new Map(
-    (Array.isArray(modelData?.data) ? modelData.data : [])
+    (Array.isArray(modelData?.data) ? modelData : [])
       .filter(model =>
         model?.id &&
         Number(model.x_horde?.workers || 0) > 0
@@ -8392,6 +8394,7 @@ function selectPreferredOnlineHordeModels(modelData) {
   // The configured list defines priority. The live catalogue only confirms
   // which of those models currently have online workers.
   return NEXORA_HORDE_MODEL_IDS
+    .filter(isPublicHordeModelId)
     .map(id => onlineCards.get(id))
     .filter(Boolean);
 }
