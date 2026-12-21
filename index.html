@@ -1889,21 +1889,79 @@
                     const pin = c.pinned ? '<span class="pin-mini">' + icons.pin + '</span>' : '';
                     return `<div class="chat-item ${c.id === activeId ? 'active' : ''}" data-chat="${escapeHtml(c.id)}" title="${escapeHtml(c.title)}"><span class="chat-name">${escapeHtml(c.title)}</span>${pin}<button type="button" class="item-more" data-more="${escapeHtml(c.id)}" aria-label="Chat options">${icons.more}</button></div>`;
                 }
+                let legacyRenderScrollFrame = 0;
                 function renderActive() {
                     const c = current();
-                    const messages = c && Array.isArray(c.messages) ? c.messages.filter(message => message && typeof message === 'object') : [];
+                    const messages = c && Array.isArray(c.messages)
+                      ? c.messages.filter(message => message && typeof message === 'object')
+                      : [];
+                    const conversationNode = $('conversation');
+                    const mainScroll = $('mainScroll');
+
                     $('welcome').hidden = messages.length > 0;
-                    $('conversation').hidden = messages.length === 0;
+                    conversationNode.hidden = messages.length === 0;
                     $('breadcrumb').innerHTML = c ? `<strong>${escapeHtml(c.title)}</strong>` : '<strong>New chat</strong>';
                     $('pinCurrentBtn').innerHTML = icons.pin + `<span class="action-word">${c && c.pinned ? 'Pinned' : 'Pin'}</span>`;
                     $('pinCurrentBtn').style.opacity = c?.pinned ? '1' : '.82';
                     $('promptInput').placeholder = messages.length ? 'Continue the conversation…' : 'Message NEXORA…';
+
+                    // Build detached nodes and commit the transcript once. This
+                    // avoids parsing a large HTML string during chat navigation.
+                    const fragment = document.createDocumentFragment();
+                    for (const message of messages) {
+                        const isUser = message.role === 'user';
+                        const wrapper = document.createElement('div');
+                        wrapper.className = isUser ? 'message user' : 'message assistant';
+
+                        const avatar = document.createElement('div');
+                        avatar.className = 'message-avatar';
+
+                        if (isUser) {
+                            const body = document.createElement('div');
+                            body.className = 'message-body';
+                            body.textContent = String(message.text || '');
+                            avatar.textContent = 'M';
+                            wrapper.append(body, avatar);
+                        } else {
+                            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                            svg.setAttribute('viewBox', '0 0 24 24');
+                            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                            path.setAttribute('d', 'M12 3.5c1.5 4.4 3.2 6.1 7.5 8.5-4.3 2.1-6 3.8-7.5 8.5-1.6-4.7-3.3-6.4-7.5-8.5 4.2-2.4 5.9-4.1 7.5-8.5Z');
+                            svg.appendChild(path);
+                            avatar.appendChild(svg);
+
+                            const body = document.createElement('div');
+                            body.className = 'message-body';
+                            const label = document.createElement('div');
+                            label.className = 'message-label';
+                            label.textContent = 'NEXORA';
+                            const answer = document.createElement('div');
+                            answer.className = 'assistant-text';
+                            answer.style.whiteSpace = 'pre-wrap';
+                            answer.style.overflowWrap = 'anywhere';
+                            answer.textContent = String(message.text || '');
+                            body.append(label, answer);
+                            wrapper.append(avatar, body);
+                        }
+
+                        fragment.appendChild(wrapper);
+                    }
+                    conversationNode.replaceChildren(fragment);
+
                     if (messages.length) {
-                        $('conversation').innerHTML = messages.map(m => m.role === 'user' ? `<div class="message user"><div class="message-body">${escapeHtml(m.text || '')}</div><div class="message-avatar">M</div></div>` : `<div class="message assistant"><div class="message-avatar"><svg viewBox="0 0 24 24"><path d="M12 3.5c1.5 4.4 3.2 6.1 7.5 8.5-4.3 2.1-6 3.8-7.5 8.5-1.6-4.7-3.3-6.4-7.5-8.5 4.2-2.4 5.9-4.1 7.5-8.5Z"/></svg></div><div class="message-body"><div class="message-label">NEXORA</div><div class="assistant-text" style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(m.text || '')}</div></div></div>`).join('');
-                        requestAnimationFrame( () => $('mainScroll').scrollTop = $('mainScroll').scrollHeight);
+                        if (!legacyRenderScrollFrame) {
+                            legacyRenderScrollFrame = requestAnimationFrame(() => {
+                                legacyRenderScrollFrame = 0;
+                                const scroller = $('mainScroll');
+                                if (scroller) scroller.scrollTop = scroller.scrollHeight;
+                            });
+                        }
                     } else {
-                        $('conversation').innerHTML = '';
-                        $('mainScroll').scrollTop = 0;
+                        if (legacyRenderScrollFrame) {
+                            cancelAnimationFrame(legacyRenderScrollFrame);
+                            legacyRenderScrollFrame = 0;
+                        }
+                        if (mainScroll) mainScroll.scrollTop = 0;
                     }
                 }
                 function sendMessage() {
@@ -8847,7 +8905,8 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       Date.now() - (askOpenAICompatible.hordeModelAt || 0) > 60000
     ) {
       const discoveryCooldownMs = getNexoraProviderCooldownMs('aihorde');
-      if (discoveryCooldownMs > 0) {
+      const manualHordeSelection = currentProvider() === 'aihorde';
+      if (discoveryCooldownMs > 0 && !manualHordeSelection) {
         const cooldownError = new Error(
           `AI Horde model discovery is cooling down after a temporary network/service failure. Retry in about ${Math.ceil(discoveryCooldownMs / 1000)} seconds.`
         );
@@ -8892,9 +8951,12 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
       const preferredOnlineModels = selectPreferredOnlineHordeModels(modelData, selectionMode, latestHordeTask);
 
       if (!preferredOnlineModels.length) {
-        throw new Error(selectionMode === 'original'
+        const noWorkersError = new Error(selectionMode === 'original'
           ? 'None of the original five AI Horde models currently have online chat workers. Switch to Best models in Settings → Advanced Controls or try again later.'
           : 'No suitable online AI Horde chat models were available. Switch to Original in Settings → Advanced Controls or try again later.');
+        noWorkersError.status = 503;
+        noWorkersError.code = 'NoEligibleWorker';
+        throw noWorkersError;
       }
 
       askOpenAICompatible.hordeModelCards = preferredOnlineModels;
