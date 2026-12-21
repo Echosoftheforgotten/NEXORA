@@ -1,0 +1,6 @@
+# Preserve the main application's existing CRLF convention.
+/index.html text eol=crlf
+
+# Keep documentation and GitHub YAML files LF-normalized.
+*.md text eol=lf
+*.yml text eol=lf

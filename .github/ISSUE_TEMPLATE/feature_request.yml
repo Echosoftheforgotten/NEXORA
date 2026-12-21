@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest a user-facing improvement to NEXORA.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting an improvement.
+        Do not include API keys, passwords, private conversations or personal information.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What problem should NEXORA solve?
+      description: Describe the user problem rather than only naming a feature.
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Who would benefit and how?
+      description: Give a realistic example of when this would be useful.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: What would you like to happen?
+      description: Describe the behaviour you are proposing.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Mention any workaround or alternative you have tried.
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility, privacy and accessibility considerations
+      description: Note browser, mobile, data-handling or accessibility concerns where relevant.

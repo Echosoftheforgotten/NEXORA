@@ -41,6 +41,14 @@ The exact entry point and setup steps may change. Follow any instructions publis
 
 For vulnerability reports, follow [SECURITY.md](SECURITY.md).
 
+## Documentation
+
+The [documentation hub](docs/README.md) includes a [user guide](docs/USER_GUIDE.md), [FAQ](docs/FAQ.md), [troubleshooting guide](docs/TROUBLESHOOTING.md), [privacy and data guide](docs/PRIVACY_AND_DATA.md), [architecture overview](docs/ARCHITECTURE.md), [known limitations](docs/KNOWN_LIMITATIONS.md), [testing guide](docs/TESTING.md), and [release checklist](docs/RELEASE_CHECKLIST.md).
+
+To run the automated regression suite, use Node.js 22 or later from the repository root:
+
+    node --test tests/*.test.cjs
+
 ## Community and project policies
 
 - [Code of Conduct](CODE_OF_CONDUCT.md)

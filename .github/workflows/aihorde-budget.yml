@@ -8,17 +8,35 @@ on:
     paths:
       - 'index.html'
       - 'tests/**'
+      - 'docs/**'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - 'ACCESSIBILITY.md'
+      - '.gitattributes'
+      - '.github/ISSUE_TEMPLATE/**'
       - '.github/workflows/aihorde-budget.yml'
   pull_request:
     paths:
       - 'index.html'
       - 'tests/**'
+      - 'docs/**'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - 'SECURITY.md'
+      - 'ACCESSIBILITY.md'
+      - '.gitattributes'
+      - '.github/ISSUE_TEMPLATE/**'
       - '.github/workflows/aihorde-budget.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   regression:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -26,5 +44,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check test-file syntax
+        run: for file in tests/*.test.cjs; do node --check "$file" || exit 1; done
       - name: Run NEXORA regression tests
         run: node --test tests/*.test.cjs
