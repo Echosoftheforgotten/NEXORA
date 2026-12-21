@@ -8383,7 +8383,7 @@ function isPublicHordeModelId(id) {
 
 function selectPreferredOnlineHordeModels(modelData) {
   const onlineCards = new Map(
-    (Array.isArray(modelData?.data) ? modelData : [])
+    (Array.isArray(modelData?.data) ? modelData.data : [])
       .filter(model =>
         model?.id &&
         Number(model.x_horde?.workers || 0) > 0
