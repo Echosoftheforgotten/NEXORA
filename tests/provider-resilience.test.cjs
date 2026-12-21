@@ -52,7 +52,7 @@ const cooldownSource = sliceBetween(
   'async function askAI('
 );
 const cooldownRuntime = new Function(
-  cooldownSource + '\\nreturn { getNexoraProviderCooldownMs, recordNexoraProviderFailure, clearNexoraProviderFailure, filterNexoraProviderRoutes };'
+  cooldownSource + '\nreturn { getNexoraProviderCooldownMs, recordNexoraProviderFailure, clearNexoraProviderFailure, filterNexoraProviderRoutes };'
 )();
 
 test('Auto mode cools down transient providers while manual provider selection remains available', () => {
