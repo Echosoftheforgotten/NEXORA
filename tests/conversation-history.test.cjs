@@ -30,7 +30,7 @@ test('older same-chat summaries are included only when relevant or explicitly re
 });
 
 test('Native uses the same relevance selector with a smaller local context budget', () => {
-  assert.match(html, /maxTokens: 360/);
+  assert.match(html, /maxTokens: 240/);
   assert.match(html, /maxTurns: 3/);
   assert.match(html, /selectNexoraConversationHistory\(\s*chat\.messages\.slice\(0, -1\),\s*question/);
 });
