@@ -6,10 +6,12 @@ The source code, object code, design, documentation, graphics, branding, and
 other materials in this repository (collectively, the "Materials") are
 proprietary.
 
-NO LICENSE IS GRANTED BY THE PUBLICATION OR AVAILABILITY OF THIS REPOSITORY.
+NO SEPARATE OPEN-SOURCE OR GENERAL-PURPOSE LICENSE IS GRANTED BY THIS REPOSITORY.
 
-Except where the copyright owner has given prior express written permission,
-you may not, to the extent permitted by applicable law:
+Except for the rights granted under GitHub's applicable Terms of Service,
+including the right to view and fork this public repository through GitHub's
+functionality, and rights required by applicable law, no additional
+permission is granted to:
 
 - copy, reproduce, or redistribute the Materials;
 - modify, adapt, translate, or create derivative works from the Materials;
@@ -19,10 +21,10 @@ you may not, to the extent permitted by applicable law:
 
 No rights are granted by implication, estoppel, or otherwise.
 
-Access to this repository does not grant a separate license to the Materials.
-Permissions available under GitHub's platform terms for viewing or interacting
-with a repository do not grant additional rights to copy, modify, or exploit
-the Materials.
+GitHub's applicable Terms of Service are expressly preserved. They permit
+viewing and forking this public repository through GitHub's functionality, but
+do not grant a separate, general-purpose license to the Materials beyond the
+rights described in those Terms.
 
 Third-party components, libraries, APIs, and services are subject to their
 own licenses and terms. This notice does not claim ownership of third-party
