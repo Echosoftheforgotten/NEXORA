@@ -3018,20 +3018,23 @@ try {
   function renderNexoraMath(element) {
     if (
       !element ||
-      element.dataset.nxMathRendered === 'true'
+      element.dataset.nxMathRendered === 'true' ||
+      element.dataset.nxMathRendered === 'pending'
     ) {
       return;
     }
 
-    element.dataset.nxMathRendered = 'true';
+    element.dataset.nxMathRendered = 'pending';
 
     loadNexoraKaTeX()
       .then(() => {
-        if (
-          !element.isConnected ||
-          !window.renderMathInElement
-        ) {
+        if (!element.isConnected) {
+          delete element.dataset.nxMathRendered;
+          delete element.dataset.nxMathRetryCount;
           return;
+        }
+        if (typeof window.renderMathInElement !== 'function') {
+          throw new Error('KaTeX auto-render is unavailable after loading.');
         }
 
         window.renderMathInElement(element, {
@@ -3041,15 +3044,35 @@ try {
             { left: '\\(', right: '\\)', display: false },
             { left: '$', right: '$', display: false }
           ],
-          throwOnError: false
+          throwOnError: false,
+          strict: 'warn',
+          trust: false,
+          output: 'htmlAndMathml',
+          ignoredTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code', 'option']
         });
+
+        element.dataset.nxMathRendered = 'true';
+        delete element.dataset.nxMathRetryCount;
       })
       .catch(error => {
+        // A failed load/render gets one bounded retry; diagnostics stay visible.
+        const retryCount = Number(element.dataset.nxMathRetryCount || '0');
+        delete element.dataset.nxMathRendered;
+
+        if (element.isConnected && retryCount < 1) {
+          element.dataset.nxMathRetryCount = String(retryCount + 1);
+          window.setTimeout(() => {
+            if (element.isConnected && element.dataset.nxMathRendered !== 'true') {
+              renderNexoraMath(element);
+            }
+          }, 700);
+          return;
+        }
+
+        delete element.dataset.nxMathRetryCount;
         console.warn('NEXORA math rendering failed:', error);
       });
   }
-  
-
   // ==========================================
   // NEXORA RAINBOW LATEX REPAIR (PROMPT-AWARE)
   // Colour commands are honoured only when the user actually requested
@@ -3195,6 +3218,184 @@ try {
     }).join('');
   }
 
+
+  function isEscapedNexoraMathCharacter(source, index) {
+    let backslashes = 0;
+    for (let cursor = index - 1; cursor >= 0 && source[cursor] === '\\'; cursor--) {
+      backslashes++;
+    }
+    return backslashes % 2 === 1;
+  }
+
+  function findNexoraMathDelimiterEnd(source, start, delimiter) {
+    for (let cursor = start; cursor < source.length; cursor++) {
+      if (!source.startsWith(delimiter, cursor) ||
+          isEscapedNexoraMathCharacter(source, cursor)) {
+        continue;
+      }
+      if (delimiter === '$' &&
+          (source[cursor - 1] === '$' || source[cursor + 1] === '$')) {
+        continue;
+      }
+      return cursor;
+    }
+    return -1;
+  }
+
+  function escapeNexoraMathPercentages(tex) {
+    let output = '';
+    let copiedThrough = 0;
+
+    for (let index = 0; index < tex.length; index++) {
+      if (tex[index] !== '%' || isEscapedNexoraMathCharacter(tex, index)) {
+        continue;
+      }
+
+      const previous = tex[index - 1] || '';
+      const nextNewline = tex.indexOf('\n', index + 1);
+      const isNumericPercent = /[0-9]/.test(previous);
+      const hasTerminatingNewline = nextNewline !== -1;
+
+      // Inline math cannot safely contain an unescaped TeX comment: the
+      // Markdown delimiter is found before TeX can consume a later newline.
+      // Treat same-line percent signs as literal percentages. In multiline
+      // display math, preserve genuine comments that already end at a newline.
+      if (isNumericPercent || !hasTerminatingNewline) {
+        output += tex.slice(copiedThrough, index) + '\\%';
+        copiedThrough = index + 1;
+      }
+    }
+
+    return copiedThrough ? output + tex.slice(copiedThrough) : tex;
+  }
+
+  function normalizeNexoraLatexPercentages(value) {
+    const source = String(value || '');
+    const tick = String.fromCharCode(96);
+    const openingFence = new RegExp('^ {0,3}(' + tick + '{3,}|~{3,})');
+    const closingFence = new RegExp('^ {0,3}(' + tick + '{3,}|~{3,})[ \\t]*$');
+    let output = '';
+    let index = 0;
+    let fenceCharacter = '';
+    let fenceLength = 0;
+
+    while (index < source.length) {
+      // Markdown fenced and indented code is copied untouched.
+      if (index === 0 || source[index - 1] === '\n') {
+        const newline = source.indexOf('\n', index);
+        const lineEnd = newline === -1 ? source.length : newline;
+        const nextLine = newline === -1 ? source.length : newline + 1;
+        const line = source.slice(index, lineEnd).replace(/\r$/, '');
+
+        if (fenceCharacter) {
+          const closing = line.match(closingFence);
+          output += source.slice(index, nextLine);
+          if (closing && closing[1][0] === fenceCharacter &&
+              closing[1].length >= fenceLength) {
+            fenceCharacter = '';
+            fenceLength = 0;
+          }
+          index = nextLine;
+          continue;
+        }
+
+        const opening = line.match(openingFence);
+        if (opening) {
+          fenceCharacter = opening[1][0];
+          fenceLength = opening[1].length;
+          output += source.slice(index, nextLine);
+          index = nextLine;
+          continue;
+        }
+
+        if (/^(?: {4}|\t)/.test(line)) {
+          output += source.slice(index, nextLine);
+          index = nextLine;
+          continue;
+        }
+      }
+
+      if (fenceCharacter) {
+        output += source[index++];
+        continue;
+      }
+
+      // Inline code spans must remain byte-for-byte unchanged.
+      if (source[index] === tick) {
+        let runEnd = index;
+        while (source[runEnd] === tick) runEnd++;
+        const runLength = runEnd - index;
+        let search = runEnd;
+        let closeEnd = -1;
+
+        while (search < source.length) {
+          if (source[search] !== tick) {
+            search++;
+            continue;
+          }
+          let candidateEnd = search;
+          while (source[candidateEnd] === tick) candidateEnd++;
+          if (candidateEnd - search === runLength) {
+            closeEnd = candidateEnd;
+            break;
+          }
+          search = candidateEnd;
+        }
+
+        if (closeEnd !== -1) {
+          output += source.slice(index, closeEnd);
+          index = closeEnd;
+          continue;
+        }
+
+        output += source.slice(index, runEnd);
+        index = runEnd;
+        continue;
+      }
+
+      let openingDelimiter = '';
+      let closingDelimiter = '';
+
+      if (source.startsWith('$$', index) &&
+          !isEscapedNexoraMathCharacter(source, index)) {
+        openingDelimiter = '$$';
+        closingDelimiter = '$$';
+      } else if (source.startsWith('\\[', index) &&
+                 !isEscapedNexoraMathCharacter(source, index)) {
+        openingDelimiter = '\\[';
+        closingDelimiter = '\\]';
+      } else if (source.startsWith('\\(', index) &&
+                 !isEscapedNexoraMathCharacter(source, index)) {
+        openingDelimiter = '\\(';
+        closingDelimiter = '\\)';
+      } else if (source[index] === '$' &&
+                 source[index - 1] !== '$' &&
+                 source[index + 1] !== '$' &&
+                 !isEscapedNexoraMathCharacter(source, index)) {
+        openingDelimiter = '$';
+        closingDelimiter = '$';
+      }
+
+      if (openingDelimiter) {
+        const closeAt = findNexoraMathDelimiterEnd(
+          source,
+          index + openingDelimiter.length,
+          closingDelimiter
+        );
+
+        if (closeAt !== -1) {
+          const tex = source.slice(index + openingDelimiter.length, closeAt);
+          output += openingDelimiter + escapeNexoraMathPercentages(tex) + closingDelimiter;
+          index = closeAt + closingDelimiter.length;
+          continue;
+        }
+      }
+
+      output += source[index++];
+    }
+
+    return output;
+  }
 
   // ==========================================
   // Safely render Markdown
@@ -3349,9 +3550,11 @@ try {
     element.dataset.nxMarkdownRendered = 'true';
     element.classList.add('nx-markdown');
 
-    const originalText = normalizeNexoraRainbowMath(
-      element.textContent || '',
-      hasExplicitNexoraRainbowIntent(element)
+    const originalText = normalizeNexoraLatexPercentages(
+      normalizeNexoraRainbowMath(
+        element.textContent || '',
+        hasExplicitNexoraRainbowIntent(element)
+      )
     );
 
     loadNexoraMarkdown()
