@@ -3141,16 +3141,24 @@ try {
   function hasExplicitNexoraRainbowIntent(element) {
     const message = element?.closest?.('.message');
     let sibling = message?.previousElementSibling || null;
+
     while (sibling) {
-      if (sibling.classList?.contains('message') && sibling.classList?.contains('user')) {
+      if (
+        sibling.classList?.contains('message') &&
+        sibling.classList?.contains('user')
+      ) {
         const prompt = sibling.querySelector('.message-body')?.textContent || '';
-        return /\b(?:rainbow|colou?red|colourful|colorful)\b[\s\S]{0,55}\b(?:text|letters?|word|writing|font|characters?)\b|\b(?:make|write|show|display|render|format)\b[\s\S]{0,55}\b(?:rainbow|colou?red|colourful|colorful)\b/i.test(prompt);
+        const colorWords = /\b(?:rainbow|colou?red|colourful|colorful|text\s+colou?r)\b/i;
+        const explicitOptOut =
+          /\b(?:don't|do not|never|without|remove|strip|disable)\b[\s\S]{0,40}\b(?:rainbow|colou?red|colourful|colorful)\b|\b(?:rainbow|colou?red|colourful|colorful)\b[\s\S]{0,25}\b(?:off|disabled|removed|stripped)\b/i;
+
+        // A direct color request or a request to retry a broken rainbow is intent.
+        return colorWords.test(prompt) && !explicitOptOut.test(prompt);
       }
       sibling = sibling.previousElementSibling;
     }
     return false;
   }
-
   function normalizeNexoraRainbowSegment(source, allowRainbow) {
     let text = String(source || '');
     if (!allowRainbow) return stripNexoraColorCommands(text);
@@ -3397,6 +3405,60 @@ try {
     return output;
   }
 
+  function convertNexoraMathFences(value) {
+    const lines = String(value || '').replace(/\r\n?/g, '\n').split('\n');
+    const tick = String.fromCharCode(96);
+    const openingFence = new RegExp('^ {0,3}(' + tick + '{3,}|~{3,})[ \t]*(math|latex|tex)[ \t]*$', 'i');
+    const closingFence = new RegExp('^ {0,3}(' + tick + '+|~+)[ \t]*$');
+    const output = [];
+
+    for (let index = 0; index < lines.length; index++) {
+      const opening = lines[index].match(openingFence);
+      if (!opening) {
+        output.push(lines[index]);
+        continue;
+      }
+
+      const fenceCharacter = opening[1][0];
+      const fenceLength = opening[1].length;
+      let closingIndex = index + 1;
+
+      while (closingIndex < lines.length) {
+        const closing = lines[closingIndex].match(closingFence);
+        if (closing &&
+            closing[1][0] === fenceCharacter &&
+            closing[1].length >= fenceLength) {
+          break;
+        }
+        closingIndex++;
+      }
+
+      // Leave an unclosed math fence alone rather than guessing at its extent.
+      if (closingIndex >= lines.length) {
+        output.push(lines[index]);
+        continue;
+      }
+
+      const tex = lines.slice(index + 1, closingIndex)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (tex) {
+        // Keep delimiters in one Markdown text node for KaTeX auto-render.
+        const alreadyDelimited =
+          (tex.startsWith('$$') && tex.endsWith('$$')) ||
+          (tex.startsWith('\\(') && tex.endsWith('\\)')) ||
+          (tex.startsWith('\\[') && tex.endsWith('\\]'));
+        output.push(alreadyDelimited ? tex : '$$' + tex + '$$');
+      }
+
+      index = closingIndex;
+    }
+
+    return output.join('\n');
+  }
+
   // ==========================================
   // Safely render Markdown
   // ==========================================
@@ -3550,9 +3612,10 @@ try {
     element.dataset.nxMarkdownRendered = 'true';
     element.classList.add('nx-markdown');
 
+    const mathReadyText = convertNexoraMathFences(element.textContent || '');
     const originalText = normalizeNexoraLatexPercentages(
       normalizeNexoraRainbowMath(
-        element.textContent || '',
+        mathReadyText,
         hasExplicitNexoraRainbowIntent(element)
       )
     );

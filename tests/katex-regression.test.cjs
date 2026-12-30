@@ -58,3 +58,52 @@ test('KaTeX retains diagnostics, disables trusted commands, and retries one fail
   assert.match(renderer, /window\.setTimeout/);
   assert.match(renderer, /delete element\.dataset\.nxMathRendered/);
 });
+
+test('converts fenced math, LaTeX, and TeX blocks to renderable display math', () => {
+  const start = normalizedHtml.indexOf('  function convertNexoraMathFences(value) {');
+  const end = normalizedHtml.indexOf('  // ==========================================\n  // Safely render Markdown', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const converter = new Function(normalizedHtml.slice(start, end) + '\nreturn convertNexoraMathFences;')();
+  const tick = String.fromCharCode(96).repeat(3);
+
+  assert.equal(converter(tick + 'math\n\\int_0^1 x^2 dx\n' + tick), '$$\\int_0^1 x^2 dx$$');
+  assert.equal(converter('~~~latex\nx = 2\n~~~'), '$$x = 2$$');
+  assert.equal(converter(tick + 'tex\n$$x+y$$\n' + tick), '$$x+y$$');
+  const code = 'const rate = 20%;';
+  assert.equal(converter(tick + 'javascript\n' + code + '\n' + tick), tick + 'javascript\n' + code + '\n' + tick);
+  assert.equal(converter(tick + 'math\nx+y'), tick + 'math\nx+y');
+});
+
+test('rainbow retry wording enables color commands without enabling them for unrelated prompts', () => {
+  const start = normalizedHtml.indexOf('  function hasExplicitNexoraRainbowIntent(element) {');
+  const end = normalizedHtml.indexOf('  function normalizeNexoraRainbowSegment', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const detector = new Function(normalizedHtml.slice(start, end) + '\nreturn hasExplicitNexoraRainbowIntent;')();
+  const makeElement = prompt => {
+    const userMessage = {
+      classList: { contains: name => name === 'message' || name === 'user' },
+      querySelector: () => ({ textContent: prompt }),
+      previousElementSibling: null
+    };
+    const assistantMessage = { previousElementSibling: userMessage };
+    return { closest: () => assistantMessage };
+  };
+
+  assert.equal(detector(makeElement('rainbow does not work try again')), true);
+  assert.equal(detector(makeElement('Please show coloured text using KaTeX')), true);
+  assert.equal(detector(makeElement('Do not use rainbow colours')), false);
+  assert.equal(detector(makeElement('Explain fractions')), false);
+});
+
+test('rainbow color commands survive only when color intent is present', () => {
+  const start = normalizedHtml.indexOf('  function readNexoraTexGroup(source, openIndex) {');
+  const end = normalizedHtml.indexOf('  function isEscapedNexoraMathCharacter', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const colors = new Function(normalizedHtml.slice(start, end) + '\nreturn normalizeNexoraRainbowMath;')();
+
+  assert.equal(colors('$\\textcolor{red}{R}$', true), '$\\textcolor{red}{R}$');
+  assert.equal(colors('$\\textcolor{red}{R}$', false), '$R$');
+});
