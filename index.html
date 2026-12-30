@@ -8771,25 +8771,27 @@ function getRequiredQuotedPhrases(text) {
 }
 
 const NEXORA_HORDE_MODEL_IDS = Object.freeze([
-  "koboldcpp/L3-8B-Stheno-v3.2",    
-  "koboldcpp/Llama-3-Lumimaid-8B-v0.1",          
   "koboldcpp/mini-magnum-12b-v1.1",
+  "koboldcpp/L3-8B-Stheno-v3.2",
+  "koboldcpp/Llama-3-Lumimaid-8B-v0.1",
   "koboldcpp/Rocinante-X-12B",
   "aphrodite/TheDrummer/Skyfall-31B-v4.2"
 ]);
 
-// V24 defaults to live-ranked models. The five IDs above are retained as the
-// explicit Original option so existing users can return to the legacy pool.
-const NEXORA_HORDE_MODEL_SELECTION_KEY = 'nexora_horde_model_selection_v1';
+// NEXORA V25: Original legacy five models are the default.
+// Best models remains available as an optional selection.
+const NEXORA_HORDE_MODEL_SELECTION_KEY = 'nexora_horde_model_selection_v2';
 const MAX_BEST_HORDE_MODELS = 8;
 
 function readNexoraHordeModelSelectionMode() {
   try {
-    return localStorage.getItem(NEXORA_HORDE_MODEL_SELECTION_KEY) === 'original'
-      ? 'original'
-      : 'best';
+    const savedMode = localStorage.getItem(
+      NEXORA_HORDE_MODEL_SELECTION_KEY
+    );
+
+    return savedMode === 'best' ? 'best' : 'original';
   } catch (_) {
-    return 'best';
+    return 'original';
   }
 }
 
