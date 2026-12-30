@@ -1,5 +1,6 @@
 # NEXORA
 
+**Copyright (c) 2026 NEXORA. All rights reserved.**
 **Your space to think.**
 
 NEXORA is a browser-based AI assistant project focused on conversations, coding assistance, and research workflows in one workspace.
