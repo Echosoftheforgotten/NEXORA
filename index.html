@@ -8778,8 +8778,7 @@ const NEXORA_HORDE_MODEL_IDS = Object.freeze([
   "aphrodite/TheDrummer/Skyfall-31B-v4.2"
 ]);
 
-// NEXORA V25: Original legacy five models are the default.
-// Best models remains available as an optional selection.
+// Best models is the default; Original remains an explicit legacy-list preference.
 const NEXORA_HORDE_MODEL_SELECTION_KEY = 'nexora_horde_model_selection_v2';
 const MAX_BEST_HORDE_MODELS = 8;
 
@@ -8789,9 +8788,9 @@ function readNexoraHordeModelSelectionMode() {
       NEXORA_HORDE_MODEL_SELECTION_KEY
     );
 
-    return savedMode === 'best' ? 'best' : 'original';
+    return savedMode === 'original' ? 'original' : 'best';
   } catch (_) {
-    return 'original';
+    return 'best';
   }
 }
 
