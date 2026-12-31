@@ -9133,6 +9133,8 @@ function selectPreferredOnlineHordeModels(modelData, mode = 'best', taskText = '
 }
 
 async function askOpenAICompatible(provider, messages, apiKey, signal, modelOverride, onStream = null) {
+  // Capture the concrete model returned by model aliases such as OpenRouter Free.
+  askOpenAICompatible.lastResolvedModel = '';
   const permittedFreeModels = [
     'particle-ai/particle-1:free',
     '~recursive/flint-latest:free',
@@ -9788,6 +9790,9 @@ async function askOpenAICompatible(provider, messages, apiKey, signal, modelOver
     initialMaxTokens,
     onStream
   );
+
+  askOpenAICompatible.lastResolvedModel =
+    String(firstResult.model || cfg.model || '').trim();
 
   let completeAnswer = firstResult.text.trim();
   let finishReason = firstResult.finishReason;
@@ -10850,7 +10855,29 @@ const routedMessages = messages.map((message, index) => {
     if (selected === NEXORA_NATIVE_MODE && !nativeCodingRequest) {
       console.info('[NEXORA Router] Dispatching this message to askNexoraNative(); no AI provider request will be made.');
       setWorkingForActiveChat('NEXORA Native · running locally…');
-      const answer = await askNexoraNative(routedMessages, timed.signal);
+      const nativeAttemptStartedAt = performance.now();
+      let answer;
+      try {
+        answer = await askNexoraNative(routedMessages, timed.signal);
+      } catch (error) {
+        const nativeAttemptElapsedMs = Math.max(0, performance.now() - nativeAttemptStartedAt);
+        console.info('[NEXORA Timing] Model attempt did not complete:', {
+          provider: 'native',
+          model: nativeModel?.name || 'NEXORA Native (local)',
+          durationMs: Math.round(nativeAttemptElapsedMs),
+          durationSeconds: Number((nativeAttemptElapsedMs / 1000).toFixed(2)),
+          status: timed.signal.aborted || error?.name === 'AbortError' ? 'stopped' : 'failed'
+        });
+        throw error;
+      }
+      const nativeAttemptElapsedMs = Math.max(0, performance.now() - nativeAttemptStartedAt);
+      console.info('[NEXORA Timing] Model request completed:', {
+        provider: 'native',
+        model: nativeModel?.name || 'NEXORA Native (local)',
+        durationMs: Math.round(nativeAttemptElapsedMs),
+        durationSeconds: Number((nativeAttemptElapsedMs / 1000).toFixed(2)),
+        status: 'completed'
+      });
       if (planExecutionHandoff && isNexoraPlanEchoResponse(answer, previousAssistantPlan)) {
         throw new Error('NEXORA Native repeated the earlier plan instead of executing it. No completion was claimed. Select Auto or enable an external live-assist route.');
       }
@@ -10892,6 +10919,7 @@ const routedMessages = messages.map((message, index) => {
       setStreamPreviewForActiveChat('');
       setWorkingForActiveChat(`Connecting to ${route.label}…`);
 
+      const modelAttemptStartedAt = performance.now();
       try {
         const answer = await askProvider(
           route.provider,
@@ -10912,6 +10940,24 @@ const routedMessages = messages.map((message, index) => {
           throw new Error(`${route.label} returned a repetitive response; NEXORA is trying the next configured provider.`);
         }
 
+        const modelAttemptElapsedMs = Math.max(0, performance.now() - modelAttemptStartedAt);
+        const resolvedModel = route.provider === 'gemini'
+          ? GEMINI_MODEL_ID
+          : String(
+              askOpenAICompatible.lastResolvedModel ||
+              route.model ||
+              (route.provider === 'aihorde' ? askOpenAICompatible.hordeModelId : '') ||
+              route.label
+            );
+        console.info('[NEXORA Timing] Model request completed:', {
+          provider: route.provider,
+          model: resolvedModel,
+          route: route.label,
+          durationMs: Math.round(modelAttemptElapsedMs),
+          durationSeconds: Number((modelAttemptElapsedMs / 1000).toFixed(2)),
+          status: 'completed'
+        });
+
         clearNexoraProviderFailure(route.provider);
         if (modelLabel) {
           modelLabel.textContent = `NEXORA · ${route.label}`;
@@ -10920,6 +10966,22 @@ const routedMessages = messages.map((message, index) => {
         return answer;
 
       } catch (error) {
+        const modelAttemptElapsedMs = Math.max(0, performance.now() - modelAttemptStartedAt);
+        const attemptedModel = route.provider === 'gemini'
+          ? GEMINI_MODEL_ID
+          : String(
+              route.model ||
+              (route.provider === 'aihorde' ? askOpenAICompatible.hordeModelId : '') ||
+              route.label
+            );
+        console.info('[NEXORA Timing] Model attempt did not complete:', {
+          provider: route.provider,
+          model: attemptedModel,
+          route: route.label,
+          durationMs: Math.round(modelAttemptElapsedMs),
+          durationSeconds: Number((modelAttemptElapsedMs / 1000).toFixed(2)),
+          status: timed.signal.aborted || error?.name === 'AbortError' ? 'stopped' : 'failed'
+        });
         if (timed.signal.aborted || error?.name === 'AbortError') {
           throw error;
         }
@@ -16128,6 +16190,10 @@ async function sendMessage() {
     }
     if (!typedText && !file) return;
 
+    // End-to-end time includes workspace preparation, research, model output and saving.
+    const requestStartedAt = performance.now();
+    const selectedProviderAtStart = currentProvider();
+
     // Create the abort controller and mark the UI busy before the first await.
     const requestId = ++requestSequence;
     activeRequest = new AbortController();
@@ -16140,6 +16206,14 @@ async function sendMessage() {
     try {
       await STORAGE_READY;
     } catch (error) {
+      const storageElapsedMs = Math.max(0, performance.now() - requestStartedAt);
+      console.info('[NEXORA Timing] Request ended before chat processing:', {
+        requestId,
+        selectedProvider: selectedProviderAtStart,
+        durationMs: Math.round(storageElapsedMs),
+        durationSeconds: Number((storageElapsedMs / 1000).toFixed(2)),
+        status: 'workspace-load-failed'
+      });
       if (requestId === requestSequence) {
         activeRequest = null;
         setBusy(false);
@@ -16570,12 +16644,31 @@ const messages = [
       destination.summary = makeExtractiveChatSummary(destination);
       saveChat(readChats(), destination);
 
+      const fullRequestElapsedMs = Math.max(0, performance.now() - requestStartedAt);
+      console.info('[NEXORA Timing] Full request completed:', {
+        requestId,
+        selectedProvider: selectedProviderAtStart,
+        durationMs: Math.round(fullRequestElapsedMs),
+        durationSeconds: Number((fullRequestElapsedMs / 1000).toFixed(2)),
+        researchSources: sources.length,
+        answerCharacters: answer.length,
+        status: 'completed'
+      });
+
       // Read this response aloud when the setting is enabled.
       if (voiceReadEnabled) speakNexoraResponse(answer);
     } catch (error) {
       setStreamPreviewForActiveChat('');
       if (requestId !== requestSequence) return;
       const wasStopped = signal.aborted || error?.name === 'AbortError';
+      const fullRequestElapsedMs = Math.max(0, performance.now() - requestStartedAt);
+      console.info('[NEXORA Timing] Full request did not complete:', {
+        requestId,
+        selectedProvider: selectedProviderAtStart,
+        durationMs: Math.round(fullRequestElapsedMs),
+        durationSeconds: Number((fullRequestElapsedMs / 1000).toFixed(2)),
+        status: wasStopped ? 'stopped' : 'failed'
+      });
       const destination = readChats().find(item => item && item.id === targetChatId);
       if (destination) {
         destination.messages = Array.isArray(destination.messages) ? destination.messages.filter(message => message && typeof message === 'object') : [];
