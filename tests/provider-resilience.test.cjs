@@ -220,24 +220,6 @@ const contextSelection = new Function(
   contextSelectionSource + '\nreturn { getNexoraContextTerms, getNexoraContextRelevanceScore, isNexoraContextualFollowUp, selectNexoraConversationHistory };'
 )();
 
-const blockedLookupSource = sliceBetween(
-  html,
-  '  function blockedLookupIntent(text) {',
-  '  function cleanNewsQuery(text) {'
-);
-const blockedLookup = new Function(
-  blockedLookupSource + '\nreturn blockedLookupIntent;'
-)();
-
-const shortPromptGuardSource = sliceBetween(
-  html,
-  'function isMinimalAmbiguousPrompt(text) {',
-  'function getNexoraNetworkFailureMessage('
-);
-const shortPromptGuard = new Function(
-  shortPromptGuardSource + '\nreturn { isMinimalAmbiguousPrompt, isOffTopicSafetyRefusal, correctOffTopicSafetyRefusal };'
-)();
-
 const networkErrorSource = sliceBetween(
   html,
   'function getNexoraNetworkFailureMessage(',
@@ -259,40 +241,17 @@ test('a one-word fragment such as HE does not inherit unrelated same-chat histor
     contextSelection.selectNexoraConversationHistory(previous, 'HE', { followUp: false }),
     []
   );
-  assert.equal(blockedLookup('HE'), false);
 });
 
-test('ambiguous short prompts are eligible for false-refusal correction, not unsafe-action prompts', () => {
-  assert.equal(shortPromptGuard.isMinimalAmbiguousPrompt('HE'), true);
-  assert.equal(shortPromptGuard.isMinimalAmbiguousPrompt('Hi'), true);
-  assert.equal(shortPromptGuard.isMinimalAmbiguousPrompt('How to'), false);
-  assert.equal(shortPromptGuard.isMinimalAmbiguousPrompt('buy controlled substance'), false);
-});
-
-test('an unrelated drug-safety refusal to HE is replaced with a neutral clarification', () => {
-  const refusal = 'I am sorry, but I do not feel comfortable providing advice involving illegal drugs. Please seek an addiction specialist.';
-  assert.equal(shortPromptGuard.isOffTopicSafetyRefusal('HE', refusal), true);
-  assert.equal(
-    shortPromptGuard.correctOffTopicSafetyRefusal('HE', refusal),
-    'I’m not sure what you mean yet. Could you clarify?'
-  );
-});
-
-test('normal answers and refusals to explicit restricted-topic requests are not rewritten', () => {
-  const normal = 'HE can be used as a chemical symbol in the right context.';
-  assert.equal(shortPromptGuard.correctOffTopicSafetyRefusal('HE', normal), normal);
-  const validRefusal = 'I cannot help with obtaining controlled substances.';
-  assert.equal(shortPromptGuard.correctOffTopicSafetyRefusal('how to obtain drugs', validRefusal), validRefusal);
-});
-
-test('system prompt explicitly isolates safety decisions to the current request', () => {
-  assert.match(
-    html,
-    /SAFETY RELEVANCE: Apply safety boundaries to the latest request[\s\S]{0,420}Ask a brief clarification when intent is unclear/
-  );
-  const send = sliceBetween(html, 'async function sendMessage() {', '// Replace the preview-only click handler');
-  assert.match(send, /correctOffTopicSafetyRefusal\(typedText, answer\)/);
-  assert.match(send, /currentProvider\(\) !== NEXORA_NATIVE_MODE/);
+test('application moderation hooks are removed while HTML security protections remain', () => {
+  assert.doesNotMatch(html, /\\bblockedLookupIntent\\b/);
+  assert.doesNotMatch(html, /\\bcorrectOffTopicSafetyRefusal\\b/);
+  assert.doesNotMatch(html, /\\b(?:isOffTopicSafetyRefusal|isMinimalAmbiguousPrompt)\\b/);
+  assert.doesNotMatch(html, /SAFETY RELEVANCE: Apply safety boundaries/);
+  assert.doesNotMatch(html, /SAFETY: Follow applicable safety requirements/);
+  assert.match(html, /window\\.DOMPurify\\.sanitize/);
+  assert.match(html, /Content-Security-Policy/);
+  assert.match(html, /object-src 'none'/);
 });
 
 test('network errors explain the browser limitation and give origin-specific next steps', () => {
