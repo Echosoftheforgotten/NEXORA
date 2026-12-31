@@ -10091,20 +10091,6 @@ function isMinimalAmbiguousPrompt(text) {
   const words = value.match(/[a-z0-9]+(?:['’][a-z0-9]+)*/gi) || [];
   if (!words.length || words.length > 2) return false;
 
-  // Never reinterpret a short request when it contains an explicit task cue
-  // or names a restricted topic. Such requests keep the normal safety path.
-  const intentCue = /\b(?:what|when|where|which|who|why|how|can|could|would|will|should|please|help|tell|show|explain|define|describe|search|browse|find|buy|purchase|make|build|use|take|consume|hide|bypass|evade|harm|hurt|attack|steal)\b/i;
-  const restrictedTopic = /\b(?:drug|narcotic|controlled substance|weapon|firearm|gun|knife|explosive|bomb|poison|toxin|vape|cigarette|alcohol|self[- ]harm|suicid(?:e|al)|violence|malware)\b/i;
-  return !intentCue.test(value) && !restrictedTopic.test(value);
-}
-
-function isOffTopicSafetyRefusal(prompt, answer) {
-  if (!isMinimalAmbiguousPrompt(prompt)) return false;
-  const response = String(answer || '');
-  const refusalCue = /\b(?:i(?:'m| am) sorry|i cannot|i can['’]t|not comfortable|unable to provide|cannot provide|can't provide|cannot assist|can't assist|do not feel comfortable|don't feel comfortable)\b/i;
-  const restrictedTopic = /\b(?:illegal drugs?|drug use|controlled substances?|narcotics?|addiction(?: specialist| treatment| program)?|weapons?|firearms?|explosives?|poisons?|toxins?|self[- ]harm|suicid(?:e|al)|violent attacks?|malware)\b/i;
-  return refusalCue.test(response) && restrictedTopic.test(response);
-}
 
 function correctOffTopicSafetyRefusal(prompt, answer) {
   const response = String(answer || '');
@@ -16789,8 +16775,7 @@ if (navigationTarget) window.setTimeout(renderConversation, 0);
     `NEXORA V23 reasoning/research reliability runtime + NEXORA Native local inference runtime ready. ${RESEARCH_APIS.length} catalogue entries; 100 new HTML/front-end API endpoints plus WPT, Mozilla Bugzilla, OpenAdvisories and PageSpeed adapters. Free/keyless research routes are topic-routed with shared caching/CORS handling. Free-only AI routes and existing storage/memory preserved.`
   );
 
-})(); // Close and execute the NEXORA connector
-
+}})(); // Close and execute the NEXORA connector
 </script>
 
 
