@@ -10920,6 +10920,19 @@ const routedMessages = messages.map((message, index) => {
       setWorkingForActiveChat(`Connecting to ${route.label}…`);
 
       const modelAttemptStartedAt = performance.now();
+      // Bound each provider independently so a stalled free model cannot hold
+      // the entire chat request until the global eight-minute timeout.
+      const modelAttemptTimeoutMs = route.provider === 'aihorde'
+        ? 60000
+        : route.provider === 'gemini'
+          ? 45000
+          : 30000;
+      const modelAttempt = requestSignal(timed.signal, modelAttemptTimeoutMs);
+      console.info('[NEXORA Router] Model attempt started:', {
+        provider: route.provider,
+        model: route.model || (route.provider === 'aihorde' ? askOpenAICompatible.hordeModelId : route.label),
+        timeoutMs: modelAttemptTimeoutMs
+      });
       try {
         const answer = await askProvider(
           route.provider,
@@ -10928,7 +10941,7 @@ const routedMessages = messages.map((message, index) => {
             keys[route.provider] ||
             (route.provider === 'aihorde' ? '0000000000' : '')
           ).trim(),
-          timed.signal,
+          modelAttempt.signal,
           route.model,
           onStream
         );
@@ -10967,6 +10980,7 @@ const routedMessages = messages.map((message, index) => {
 
       } catch (error) {
         const modelAttemptElapsedMs = Math.max(0, performance.now() - modelAttemptStartedAt);
+        const attemptTimedOut = !timed.signal.aborted && modelAttempt.signal.aborted;
         const attemptedModel = route.provider === 'gemini'
           ? GEMINI_MODEL_ID
           : String(
@@ -10980,24 +10994,42 @@ const routedMessages = messages.map((message, index) => {
           route: route.label,
           durationMs: Math.round(modelAttemptElapsedMs),
           durationSeconds: Number((modelAttemptElapsedMs / 1000).toFixed(2)),
-          status: timed.signal.aborted || error?.name === 'AbortError' ? 'stopped' : 'failed'
+          timeoutMs: modelAttemptTimeoutMs,
+          status: timed.signal.aborted
+            ? 'stopped'
+            : attemptTimedOut
+              ? 'timed-out'
+              : error?.name === 'AbortError'
+                ? 'stopped'
+                : 'failed'
         });
-        if (timed.signal.aborted || error?.name === 'AbortError') {
+        // A timeout from this individual route should trigger fallback. Only
+        // cancellation of the parent chat request stops the whole provider loop.
+        if (timed.signal.aborted || (error?.name === 'AbortError' && !attemptTimedOut)) {
           throw error;
         }
 
+        const routeError = attemptTimedOut
+          ? Object.assign(
+              new Error(`${route.label} did not respond within ${Math.ceil(modelAttemptTimeoutMs / 1000)} seconds.`),
+              { code: 'NEXORA_MODEL_TIMEOUT', status: 408, shouldRetry: true }
+            )
+          : error;
+
         setStreamPreviewForActiveChat('');
-        const cooldownMs = recordNexoraProviderFailure(route.provider, error);
+        const cooldownMs = recordNexoraProviderFailure(route.provider, routeError);
         if (cooldownMs > 0) {
           console.info(
             `[NEXORA Router] ${route.provider} temporarily paused for ${Math.ceil(cooldownMs / 1000)}s after a transient failure.`
           );
         }
         failures.push(
-          `${route.label}: ${String(error?.message || error).slice(0, 190)}`
+          `${route.label}: ${String(routeError?.message || routeError).slice(0, 190)}`
         );
 
-        console.warn(`NEXORA ${route.label} failed.`, error);
+        console.warn(`NEXORA ${route.label} failed; trying the next configured route when available.`, routeError);
+      } finally {
+        modelAttempt.cleanup();
       }
     }
 
